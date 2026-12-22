@@ -1,0 +1,8 @@
+{
+  "string": [
+    { "name": "module_desc", "value": "WPR HarmonyOS interpreter probe" },
+    { "name": "EntryAbility_desc", "value": "WPR native port feasibility test" },
+    { "name": "EntryAbility_label", "value": "WPR Interp Probe" },
+    { "name": "app_name", "value": "WPR Interp" }
+  ]
+}

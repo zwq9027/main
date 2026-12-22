@@ -1,0 +1,6 @@
+{
+  "name": "entry",
+  "version": "1.0.0",
+  "description": "WPR HarmonyOS native interpreter feasibility probe",
+  "dependencies": {}
+}
