@@ -64,6 +64,10 @@ typedef char* (*MonoStringToUtf8Fn)(void*);
 typedef void (*MonoFreeFn)(void*);
 typedef int (*SDLSetHintFn)(const char*, const char*);
 typedef int (*SDLInitFn)(unsigned int);
+typedef int (*SDLTouchAddFn)(long long, int, const char*);
+typedef int (*SDLSendTouchFn)(long long, long long, void*, int, float, float, float);
+typedef int (*SDLSendTouchMotionFn)(long long, long long, void*, float, float, float);
+typedef unsigned int (*SDLWasInitFn)(unsigned int);
 }
 
 std::string gStatus = "not probed";
@@ -99,6 +103,11 @@ static std::string g_managedLogPath;
 static void* g_sdl_handle = nullptr;
 static SDLSetHintFn g_sdl_set_hint = nullptr;
 static SDLInitFn g_sdl_init = nullptr;
+static SDLTouchAddFn g_sdl_add_touch = nullptr;
+static SDLSendTouchFn g_sdl_send_touch = nullptr;
+static SDLSendTouchMotionFn g_sdl_send_touch_motion = nullptr;
+static SDLWasInitFn g_sdl_was_init = nullptr;
+static bool g_sdl_touch_added = false;
 
 // Called by FnaProbe over P/Invoke. Managed File I/O needs System.Native,
 // which the minimal runtime does not provide yet; this writer uses the
@@ -559,6 +568,7 @@ static void configureWprSdl(const std::string& surfaceId, int width, int height)
         return;
     }
     g_sdl_handle = sdl;
+    g_sdl_touch_added = false;
     g_sdl_set_hint = reinterpret_cast<SDLSetHintFn>(dlsym(sdl, "SDL_SetHint"));
     if (g_sdl_set_hint) {
         g_sdl_set_hint("SDL_NATIVEWINDOW_SURFACE_ID", surfaceId.c_str());
@@ -567,6 +577,7 @@ static void configureWprSdl(const std::string& surfaceId, int width, int height)
         g_sdl_set_hint("FNA3D_FORCE_DRIVER", "OpenGL");
         g_sdl_set_hint("FNA3D_OPENGL_FORCE_ES3", "1");
         g_sdl_set_hint("SDL_OPENGL_ES_DRIVER", "1");
+        g_sdl_set_hint("SDL_TOUCH_MOUSE_EVENTS", "0");
         appendNativeLog("WPR SDL_SetHint applied");
     }
     g_sdl_init = reinterpret_cast<SDLInitFn>(dlsym(sdl, "SDL_Init"));
@@ -574,6 +585,77 @@ static void configureWprSdl(const std::string& surfaceId, int width, int height)
         int initResult = g_sdl_init(0x00000001u);
         appendNativeLog("WPR SDL_Init(timer) result=" + std::to_string(initResult));
     }
+    g_sdl_add_touch = reinterpret_cast<SDLTouchAddFn>(dlsym(sdl, "SDL_AddTouch"));
+    g_sdl_send_touch = reinterpret_cast<SDLSendTouchFn>(dlsym(sdl, "SDL_SendTouch"));
+    g_sdl_send_touch_motion = reinterpret_cast<SDLSendTouchMotionFn>(dlsym(sdl, "SDL_SendTouchMotion"));
+    g_sdl_was_init = reinterpret_cast<SDLWasInitFn>(dlsym(sdl, "SDL_WasInit"));
+    appendNativeLog("WPR SDL touch symbols: add=" + std::string(g_sdl_add_touch ? "1" : "0") +
+                    " send=" + std::string(g_sdl_send_touch ? "1" : "0") +
+                    " motion=" + std::string(g_sdl_send_touch_motion ? "1" : "0") +
+                    " wasinit=" + std::string(g_sdl_was_init ? "1" : "0"));
+}
+
+// HarmonyOS touch bridge. ArkTS forwards XComponent touches as normalized
+// coordinates. SDL's touch device is registered lazily after FNA has
+// initialized SDL video; SDL then pushes FINGERDOWN/MOTION/UP events that
+// FNA's TouchPanel consumes.
+napi_value SendTouch(napi_env env, napi_callback_info info) {
+    size_t argc = 4;
+    napi_value argv[4];
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    if (argc < 4) {
+        return toNapiString(env, "usage: sendTouch(action, fingerId, x, y)");
+    }
+    int32_t action = 0;
+    int32_t fingerId = 0;
+    double x = 0.0;
+    double y = 0.0;
+    if (napi_get_value_int32(env, argv[0], &action) != napi_ok ||
+        napi_get_value_int32(env, argv[1], &fingerId) != napi_ok ||
+        napi_get_value_double(env, argv[2], &x) != napi_ok ||
+        napi_get_value_double(env, argv[3], &y) != napi_ok) {
+        return toNapiString(env, "sendTouch argument error");
+    }
+    if (!g_sdl_add_touch || !g_sdl_send_touch || !g_sdl_send_touch_motion || !g_sdl_was_init) {
+        appendNativeLog("touch unavailable");
+        return toNapiString(env, "touch unavailable");
+    }
+    if (!g_sdl_touch_added) {
+        if ((g_sdl_was_init(0x00000020u) & 0x00000020u) == 0) {
+            appendNativeLog("touch waiting for SDL video");
+            return toNapiString(env, "touch waiting for SDL video");
+        }
+        if (g_sdl_add_touch(1, 0, "ohos") < 0) {
+            return toNapiString(env, "SDL_AddTouch failed");
+        }
+        g_sdl_touch_added = true;
+        appendNativeLog("touch device registered");
+    }
+    if (x < 0.0) x = 0.0;
+    if (x > 1.0) x = 1.0;
+    if (y < 0.0) y = 0.0;
+    if (y > 1.0) y = 1.0;
+    if (action == 0) {
+        appendNativeLog("touch down id=" + std::to_string(fingerId) +
+                        " x=" + std::to_string(static_cast<int>(x * 1000)) +
+                        " y=" + std::to_string(static_cast<int>(y * 1000)));
+    }
+    int result = 0;
+    if (action == 0) {
+        result = g_sdl_send_touch(1, static_cast<long long>(fingerId), nullptr, 1,
+                                  static_cast<float>(x), static_cast<float>(y), 1.0f);
+    } else if (action == 1) {
+        result = g_sdl_send_touch_motion(1, static_cast<long long>(fingerId), nullptr,
+                                         static_cast<float>(x), static_cast<float>(y), 1.0f);
+    } else {
+        result = g_sdl_send_touch(1, static_cast<long long>(fingerId), nullptr, 0,
+                                  static_cast<float>(x), static_cast<float>(y), 0.0f);
+    }
+    if (action == 0 || action == 2) {
+        appendNativeLog(std::string("touch ") + (action == 0 ? "down" : "up") +
+                        " result=" + std::to_string(result));
+    }
+    return toNapiString(env, "touch " + std::to_string(result));
 }
 
 static std::string startWprSession(bool runXap,
@@ -769,6 +851,7 @@ napi_value Init(napi_env env, napi_value exports) {
         {"runXap", nullptr, RunXap, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"getWprStatus", nullptr, GetWprStatus, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"runWprSelfTest", nullptr, RunWprSelfTest, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"sendTouch", nullptr, SendTouch, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
     return exports;

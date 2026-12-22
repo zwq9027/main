@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Deployment xmlns="http://schemas.microsoft.com/windowsphone/2012/deployment" AppPlatformVersion="8.0">
+  <App xmlns="" ProductID="{11111111-2222-3333-4444-555555555555}" Title="FnaProbe" RuntimeType="XNA" Version="1.0.0.0" Genre="apps.normal" Author="WPR Test" Publisher="WPR Test" Description="FNA probe packaged as a WP XAP">
+    <IconPath IsRelative="true" IsResource="false">ApplicationIcon.png</IconPath>
+  </App>
+</Deployment>

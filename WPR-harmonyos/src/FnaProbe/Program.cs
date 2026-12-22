@@ -3,6 +3,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
+using Microsoft.Xna.Framework.Input.Touch;
 
 namespace FnaProbe
 {
@@ -124,6 +125,8 @@ namespace FnaProbe
         private bool _firstUpdate = true;
         private bool _firstDraw = true;
         private bool _exitRequested;
+        private int _lastTouchCount = -1;
+        private bool _touchActive;
 
         public ProbeGame()
         {
@@ -176,6 +179,21 @@ namespace FnaProbe
 
         protected override void Update(GameTime gameTime)
         {
+            TouchCollection touches = TouchPanel.GetState();
+            if (touches.Count != _lastTouchCount)
+            {
+                _lastTouchCount = touches.Count;
+                _touchActive = touches.Count > 0;
+                string touchLog = "Touch count=" + touches.Count;
+                if (touches.Count > 0)
+                {
+                    TouchLocation first = touches[0];
+                    touchLog += " id=" + first.Id + " state=" + (int)first.State +
+                        " x=" + (int)first.Position.X + " y=" + (int)first.Position.Y;
+                }
+                ProbeLog.Write(touchLog);
+            }
+
             if (_firstUpdate)
             {
                 _firstUpdate = false;
@@ -197,11 +215,19 @@ namespace FnaProbe
                 _firstDraw = false;
                 ProbeLog.Write("Draw first");
             }
-            float t = (float)gameTime.TotalGameTime.TotalSeconds;
-            byte r = (byte)(127 + 127 * Math.Sin(t));
-            byte g = (byte)(127 + 127 * Math.Sin(t + 2.0943951));
-            byte b = (byte)(127 + 127 * Math.Sin(t + 4.1887902));
-            GraphicsDevice.Clear(new Color(r, g, b));
+            if (_touchActive)
+            {
+                // Touch test: while any finger is down the surface turns pure red.
+                GraphicsDevice.Clear(new Color(255, 0, 0));
+            }
+            else
+            {
+                float t = (float)gameTime.TotalGameTime.TotalSeconds;
+                byte r = (byte)(127 + 127 * Math.Sin(t));
+                byte g = (byte)(127 + 127 * Math.Sin(t + 2.0943951));
+                byte b = (byte)(127 + 127 * Math.Sin(t + 4.1887902));
+                GraphicsDevice.Clear(new Color(r, g, b));
+            }
             base.Draw(gameTime);
         }
 

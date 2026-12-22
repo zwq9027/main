@@ -71,9 +71,11 @@ namespace WPR
                     obj!.IsMouseVisible = true;
                     obj!.Window.Title = $"{app.Name} - {app.Author} (Publisher: {app.Publisher})";
 
-#if !__MOBILE__
-                    TouchPanel.MouseAsTouch = true;
-#endif
+                    // HarmonyOS: the HAP forwards native touches to SDL as
+                    // FINGERDOWN/MOTION/UP events; polling a mouse would hide
+                    // them because TouchPanel.Update only checks the mouse
+                    // when MouseAsTouch is enabled.
+                    TouchPanel.MouseAsTouch = false;
                     TouchPanel.EnabledGestures = GestureType.DoubleTap | GestureType.Tap | GestureType.Hold |
                         GestureType.HorizontalDrag | GestureType.VerticalDrag | GestureType.FreeDrag |
                         GestureType.Pinch | GestureType.Flick | GestureType.DragComplete | GestureType.PinchComplete;

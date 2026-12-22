@@ -9,6 +9,8 @@ FNA_GAME="${FNA_GAME:-$PORT_ROOT/src/FnaProbe/bin/Debug/netstandard2.0/FnaProbe.
 WPR_CORE="${WPR_CORE:-$WPR_DIR/Core/WPR/bin/Debug/net472}"
 MONO45="${MONO45:-/usr/lib/mono/4.5}"
 OUT="${OUT:-$PORT_ROOT/hap/entry/src/main/resources/rawfile/fna_runtime.zip}"
+TEST_XAP="${TEST_XAP:-$PORT_ROOT/hap/entry/src/main/resources/rawfile/test_fnaprobe.xap}"
+TEST_XAP_SRC="${TEST_XAP_SRC:-$PORT_ROOT/src/TestXap}"
 
 # Always rebuild FnaProbe so FNA_GAME cannot be a stale DLL from a previous HAP.
 DOTNET_BIN="${DOTNET_BIN:-$HOME/.dotnet/dotnet}"
@@ -51,6 +53,16 @@ for f in "$WPR_CORE"/*.dll; do
     fi
     cp "$f" "$STAGE/$base"
 done
+
+# Synthetic WP-style XAP used by the "Run built-in test XAP" diagnostics button.
+# Its entry assembly is the same FnaProbe.dll, so touching the surface during
+# the 20s animation validates both WPR's XAP pipeline and touch forwarding.
+TMP_XAP="$(mktemp -d "$TMP_DIR/test-xap.XXXXXX")"
+cp "$TEST_XAP_SRC/WMAppManifest.xml" "$TEST_XAP_SRC/AppManifest.xaml" "$FNA_GAME" "$TMP_XAP/"
+mkdir -p "$(dirname "$TEST_XAP")"
+rm -f "$TEST_XAP"
+(cd "$TMP_XAP" && zip -qr "$TEST_XAP" .)
+rm -rf "$TMP_XAP"
 
 mkdir -p "$(dirname "$OUT")"
 rm -f "$OUT"

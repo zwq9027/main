@@ -4,7 +4,7 @@ import zlib from '@ohos.zlib';
 import picker from '@ohos.file.picker';
 
 const FNA_RUNTIME_ZIP = 'fna_runtime.zip';
-const FNA_RUNTIME_REV = '0.0.15';
+const FNA_RUNTIME_REV = '0.0.17';
 const FNA_DIR_NAME = 'fna';
 
 function stageRawFile(name: string, destName?: string): string {
@@ -133,6 +133,9 @@ struct Index {
   @State showDebug: boolean = false;
   private controller: FnaSurfaceController = new FnaSurfaceController();
   private timerId: number = -1;
+  private touchWidth: number = 0;
+  private touchHeight: number = 0;
+  private touchDownLogged: boolean = false;
 
   aboutToAppear(): void {
     this.timerId = setInterval(() => {
@@ -206,6 +209,7 @@ struct Index {
 
       const ctx = getContext();
       const runtimeDll: string = `${ctx.filesDir}/${FNA_DIR_NAME}/WPR.dll`;
+      this.touchDownLogged = false;
       this.stageStatus = 'Installing XAP (patching DLLs)...';
       this.report = wprinterp.runXap(
         runtimeDll,
@@ -234,6 +238,7 @@ struct Index {
       await stageFnaRuntime();
       const ctx = getContext();
       const runtimeDll: string = `${ctx.filesDir}/${FNA_DIR_NAME}/WPR.dll`;
+      this.touchDownLogged = false;
       this.stageStatus = 'Starting last game...';
       this.report = wprinterp.runWpr(
         runtimeDll,
@@ -268,6 +273,7 @@ struct Index {
       this.stageStatus = 'Staging runtime...';
       await stageFnaRuntime();
       const runtimeDll: string = `${ctx.filesDir}/${FNA_DIR_NAME}/WPR.dll`;
+      this.touchDownLogged = false;
       this.stageStatus = 'Installing built-in test XAP...';
       this.report = wprinterp.runXap(
         runtimeDll,
@@ -294,6 +300,34 @@ struct Index {
       this.stageStatus = 'WPR file self-test finished';
     } catch (err) {
       this.stageStatus = `self-test failed: ${JSON.stringify(err)}`;
+    }
+  }
+
+  private handleTouch(event: TouchEvent): void {
+    if (!event.changedTouches || event.changedTouches.length === 0) {
+      return;
+    }
+    const changed: TouchObject[] = event.changedTouches;
+    let action: number = 3;
+    if (event.type === TouchType.Down) {
+      action = 0;
+    } else if (event.type === TouchType.Move) {
+      action = 1;
+    } else if (event.type === TouchType.Up) {
+      action = 2;
+    }
+    if (this.touchWidth <= 0 || this.touchHeight <= 0) {
+      return;
+    }
+    for (let i = 0; i < changed.length; i++) {
+      const touch: TouchObject = changed[i];
+      const x: number = touch.x / this.touchWidth;
+      const y: number = touch.y / this.touchHeight;
+      const result: string = wprinterp.sendTouch(action, touch.id, x, y);
+      if (action === 0 && !this.touchDownLogged) {
+        this.touchDownLogged = true;
+        appendStageLog(`touch down id=${touch.id} x=${touch.x} y=${touch.y} area=${this.touchWidth}x${this.touchHeight} => ${result}`);
+      }
     }
   }
 
@@ -430,6 +464,18 @@ struct Index {
         .width('100%')
         .layoutWeight(1)
         .backgroundColor('#000000')
+        .onAreaChange((oldValue: Area, newValue: Area) => {
+          const w: number = Number(newValue.width);
+          const h: number = Number(newValue.height);
+          if (w > 0 && h > 0 && (w !== this.touchWidth || h !== this.touchHeight)) {
+            this.touchWidth = w;
+            this.touchHeight = h;
+            appendStageLog(`xcomponent area ${w}x${h}`);
+          }
+        })
+        .onTouch((event: TouchEvent) => {
+          this.handleTouch(event);
+        })
     }
     .width('100%')
     .height('100%')
