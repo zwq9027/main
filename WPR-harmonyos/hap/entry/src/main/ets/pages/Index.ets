@@ -16,10 +16,17 @@ function stageProbeAssembly(): string {
   return `${getContext().filesDir}/probe.dll`;
 }
 
+function stageWprAssembly(): string {
+  stageRawFile('mscorlib.dll');
+  stageRawFile('System.dll');
+  stageRawFile('WPR.dll');
+  return `${getContext().filesDir}/WPR.dll`;
+}
+
 @Entry
 @Component
 struct Index {
-  @State report: string = 'Tap "Probe" to test the HarmonyOS interpreter runtime.';
+  @State report: string = 'Tap a button to exercise the Mono runtime and WPR.Core.';
 
   build() {
     Column() {
@@ -37,10 +44,21 @@ struct Index {
 
       Button('Run IL probe')
         .width('80%')
-        .margin({ bottom: 20 })
+        .margin({ bottom: 12 })
         .onClick(() => {
           try {
             this.report = wprinterp.runIlProbe(stageProbeAssembly());
+          } catch (err) {
+            this.report = `stage/run failed: ${JSON.stringify(err)}`;
+          }
+        })
+
+      Button('Load WPR core')
+        .width('80%')
+        .margin({ bottom: 20 })
+        .onClick(() => {
+          try {
+            this.report = wprinterp.runWprProbe(stageWprAssembly());
           } catch (err) {
             this.report = `stage/run failed: ${JSON.stringify(err)}`;
           }

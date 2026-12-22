@@ -73,3 +73,9 @@ the call. The probe uses `System.Text.RegularExpressions` via
 This validates the managed WPR Core assembly, not the full graphics/game path:
 FNA's native backends (SDL2/FNA3D/FAudio) and the HarmonyOS platform glue are
 still needed before `ApplicationLaunch.Start` can run a XAP.
+
+## HAP
+
+`dist/WPRInterp-unsigned.hap` (v0.0.2) adds the rawfiles `WPR.dll` and `System.dll`
+and a **Load WPR core** button. The app runs the same `WPR.WprHarmonyProbe.Run()`
+entry on the device and reports the anonymous executable mapping count.

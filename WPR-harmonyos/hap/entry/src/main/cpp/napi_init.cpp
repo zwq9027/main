@@ -101,6 +101,106 @@ napi_value ProbeRuntime(napi_env env, napi_callback_info info) {
     return toNapiString(env, gStatus);
 }
 
+static bool ensureMonoInitialized(const char* assemblyPath, std::string& error) {
+    if (g_mono_domain) {
+        return true;
+    }
+
+    void* handle = dlopen("libmonointerp.so", RTLD_NOW | RTLD_LOCAL);
+    if (!handle) {
+        error = std::string("dlopen failed: ") + dlerror();
+        return false;
+    }
+
+    auto init_version = reinterpret_cast<MonoInitVersionFn>(dlsym(handle, "mono_jit_init_version"));
+    auto assembly_open = reinterpret_cast<MonoAssemblyOpenFn>(dlsym(handle, "mono_assembly_open"));
+    auto get_image = reinterpret_cast<MonoAssemblyGetImageFn>(dlsym(handle, "mono_assembly_get_image"));
+    auto class_from_name = reinterpret_cast<MonoClassFromNameFn>(dlsym(handle, "mono_class_from_name"));
+    auto get_method = reinterpret_cast<MonoClassGetMethodFromNameFn>(dlsym(handle, "mono_class_get_method_from_name"));
+    auto runtime_invoke = reinterpret_cast<MonoRuntimeInvokeFn>(dlsym(handle, "mono_runtime_invoke"));
+    auto unbox = reinterpret_cast<MonoObjectUnboxFn>(dlsym(handle, "mono_object_unbox"));
+    auto set_aot_mode = reinterpret_cast<MonoSetAotModeFn>(dlsym(handle, "mono_jit_set_aot_mode"));
+    auto set_assemblies_path = reinterpret_cast<MonoSetAssembliesPathFn>(dlsym(handle, "mono_set_assemblies_path"));
+
+    if (!init_version || !assembly_open || !get_image || !class_from_name ||
+        !get_method || !runtime_invoke || !unbox || !set_aot_mode || !set_assemblies_path) {
+        dlclose(handle);
+        error = "required Mono C API symbols missing";
+        return false;
+    }
+
+    std::string dir = dirOf(assemblyPath);
+    std::string aotDir;
+    Dl_info dli;
+    if (dladdr(reinterpret_cast<void*>(&ProbeRuntime), &dli) != 0 && dli.dli_fname) {
+        aotDir = dirOf(dli.dli_fname);
+    }
+    if (access((dir + "/mscorlib.dll").c_str(), R_OK) != 0) {
+        dlclose(handle);
+        error = "mscorlib.dll missing in " + dir;
+        return false;
+    }
+    if (aotDir.empty() || access((aotDir + "/mscorlib.dll.so").c_str(), R_OK) != 0) {
+        dlclose(handle);
+        error = "mscorlib.dll.so missing in native lib dir: " + aotDir;
+        return false;
+    }
+
+    set_assemblies_path(dir.c_str());
+    setenv("MONO_PATH", dir.c_str(), 1);
+    setenv("MONO_AOT_PATH", aotDir.c_str(), 1);
+    // MONO_AOT_MODE_INTERP: full AOT + interpreter, trampolines come from mscorlib AOT image.
+    set_aot_mode(5);
+    void* domain = init_version("wpr-ohos", "v4.0.30319");
+    if (!domain) {
+        dlclose(handle);
+        error = "mono_jit_init_version failed (dir=" + dir + ")";
+        return false;
+    }
+
+    g_mono_handle = handle;
+    g_mono_domain = domain;
+    g_assembly_open = assembly_open;
+    g_get_image = get_image;
+    g_class_from_name = class_from_name;
+    g_get_method = get_method;
+    g_runtime_invoke = runtime_invoke;
+    g_unbox = unbox;
+    return true;
+}
+
+static std::string invokeStaticInt(const char* assemblyPath,
+                                   const char* nameSpace,
+                                   const char* className,
+                                   const char* methodName,
+                                   const char* successPrefix) {
+    std::string error;
+    if (!ensureMonoInitialized(assemblyPath, error)) {
+        return error;
+    }
+
+    void* assembly = g_assembly_open(assemblyPath, nullptr);
+    if (!assembly) {
+        return "mono_assembly_open failed";
+    }
+
+    void* image = g_get_image(assembly);
+    void* klass = g_class_from_name(image, nameSpace, className);
+    void* method = klass ? g_get_method(klass, methodName, 0) : nullptr;
+    if (!method) {
+        return std::string(nameSpace) + "." + className + "." + methodName + "() not found in assembly";
+    }
+
+    void* exc = nullptr;
+    void* result = g_runtime_invoke(method, nullptr, nullptr, &exc);
+    if (exc || !result) {
+        return "static method invocation threw an exception";
+    }
+    int value = *static_cast<int*>(g_unbox(result));
+    return std::string(successPrefix) + nameSpace + "." + className + "." + methodName +
+           "() = " + std::to_string(value);
+}
+
 napi_value RunIlProbe(napi_env env, napi_callback_info info) {
     size_t argc = 1;
     napi_value argv[1];
@@ -111,88 +211,29 @@ napi_value RunIlProbe(napi_env env, napi_callback_info info) {
         return toNapiString(env, "usage: runIlProbe(assemblyPath)");
     }
 
-    if (!g_mono_domain) {
-        void* handle = dlopen("libmonointerp.so", RTLD_NOW | RTLD_LOCAL);
-        if (!handle) {
-            return toNapiString(env, std::string("dlopen failed: ") + dlerror());
-        }
+    return toNapiString(env, invokeStaticInt(path, "Probe", "Entry", "Run", "IL executed OK, "));
+}
 
-        auto init_version = reinterpret_cast<MonoInitVersionFn>(dlsym(handle, "mono_jit_init_version"));
-        auto assembly_open = reinterpret_cast<MonoAssemblyOpenFn>(dlsym(handle, "mono_assembly_open"));
-        auto get_image = reinterpret_cast<MonoAssemblyGetImageFn>(dlsym(handle, "mono_assembly_get_image"));
-        auto class_from_name = reinterpret_cast<MonoClassFromNameFn>(dlsym(handle, "mono_class_from_name"));
-        auto get_method = reinterpret_cast<MonoClassGetMethodFromNameFn>(dlsym(handle, "mono_class_get_method_from_name"));
-        auto runtime_invoke = reinterpret_cast<MonoRuntimeInvokeFn>(dlsym(handle, "mono_runtime_invoke"));
-        auto unbox = reinterpret_cast<MonoObjectUnboxFn>(dlsym(handle, "mono_object_unbox"));
-        auto set_aot_mode = reinterpret_cast<MonoSetAotModeFn>(dlsym(handle, "mono_jit_set_aot_mode"));
-        auto set_assemblies_path = reinterpret_cast<MonoSetAssembliesPathFn>(dlsym(handle, "mono_set_assemblies_path"));
-
-        if (!init_version || !assembly_open || !get_image || !class_from_name ||
-            !get_method || !runtime_invoke || !unbox || !set_aot_mode || !set_assemblies_path) {
-            dlclose(handle);
-            return toNapiString(env, "required Mono C API symbols missing");
-        }
-
-        std::string dir = dirOf(path);
-        std::string aotDir;
-        Dl_info dli;
-        if (dladdr(reinterpret_cast<void*>(&ProbeRuntime), &dli) != 0 && dli.dli_fname) {
-            aotDir = dirOf(dli.dli_fname);
-        }
-        if (access((dir + "/mscorlib.dll").c_str(), R_OK) != 0) {
-            dlclose(handle);
-            return toNapiString(env, "mscorlib.dll missing in " + dir);
-        }
-        if (aotDir.empty() || access((aotDir + "/mscorlib.dll.so").c_str(), R_OK) != 0) {
-            dlclose(handle);
-            return toNapiString(env, "mscorlib.dll.so missing in native lib dir: " + aotDir);
-        }
-        set_assemblies_path(dir.c_str());
-        setenv("MONO_PATH", dir.c_str(), 1);
-        setenv("MONO_AOT_PATH", aotDir.c_str(), 1);
-        // MONO_AOT_MODE_INTERP: full AOT + interpreter, trampolines come from mscorlib AOT image.
-        set_aot_mode(5);
-        void* domain = init_version("wpr-ohos", "v4.0.30319");
-        if (!domain) {
-            dlclose(handle);
-            return toNapiString(env, "mono_jit_init_version failed (dir=" + dir + ")");
-        }
-
-        g_mono_handle = handle;
-        g_mono_domain = domain;
-        g_assembly_open = assembly_open;
-        g_get_image = get_image;
-        g_class_from_name = class_from_name;
-        g_get_method = get_method;
-        g_runtime_invoke = runtime_invoke;
-        g_unbox = unbox;
+napi_value RunWprProbe(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value argv[1];
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    char path[1024] = {0};
+    size_t len = 0;
+    if (argc < 1 || napi_get_value_string_utf8(env, argv[0], path, sizeof(path), &len) != napi_ok) {
+        return toNapiString(env, "usage: runWprProbe(assemblyPath)");
     }
 
-    void* assembly = g_assembly_open(path, nullptr);
-    if (!assembly) {
-        return toNapiString(env, "mono_assembly_open failed");
-    }
-
-    void* image = g_get_image(assembly);
-    void* klass = g_class_from_name(image, "Probe", "Entry");
-    void* method = klass ? g_get_method(klass, "Run", 0) : nullptr;
-    if (!method) {
-        return toNapiString(env, "Probe.Entry.Run() not found in assembly");
-    }
-
-    void* exc = nullptr;
-    void* result = g_runtime_invoke(method, nullptr, nullptr, &exc);
-    if (exc || !result) {
-        return toNapiString(env, "IL execution threw an exception");
-    }
-    int value = *static_cast<int*>(g_unbox(result));
-    return toNapiString(env, "IL executed OK, Probe.Entry.Run() = " + std::to_string(value));
+    std::string result = invokeStaticInt(path, "WPR", "WprHarmonyProbe", "Run", "WPR core loaded, ");
+    result += "\nanonymous executable mappings: " + std::to_string(countAnonymousExecMappings());
+    return toNapiString(env, result);
 }
 
 napi_value Init(napi_env env, napi_value exports) {
     napi_property_descriptor desc[] = {
         {"probeRuntime", nullptr, ProbeRuntime, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"runIlProbe", nullptr, RunIlProbe, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"runWprProbe", nullptr, RunWprProbe, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
     return exports;
