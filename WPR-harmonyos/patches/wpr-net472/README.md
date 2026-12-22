@@ -77,7 +77,7 @@ are still needed before a real XAP can run.
 
 ## HAP
 
-`dist/WPRInterp-unsigned.hap` (v0.0.10) includes the v0.0.2 WPR.Core probe plus the
+`dist/WPRInterp-unsigned.hap` (v0.0.11) includes the v0.0.2 WPR.Core probe plus the
 first native FNA/SDL2 render path.
 
 - WPR.Core probe: rawfiles `WPR.dll` and `System.dll`, button **Load WPR core**;
@@ -126,10 +126,14 @@ first native FNA/SDL2 render path.
     `DllNotFoundException` in this runtime and made the `MediaPlayer` static
     constructor fail from `FrameworkDispatcher.Update`/`Game..ctor`.
   - v0.0.10 replaces FNA's `System.Diagnostics.Stopwatch` usages (`Game`,
-    `MediaPlayer`, `VideoPlayer`) with an internal `FNAStopwatch` based on
-    `DateTime.UtcNow.Ticks`. The 4.5 class library's `Stopwatch.GetTimestamp`
-    goes through `Interop.Sys`/`System.Native`, which this runtime lacks; the
-    `Interop.Sys` static initializer threw the next `DllNotFoundException`.
+    `MediaPlayer`, `VideoPlayer`) with an internal `FNAStopwatch`. The 4.5
+    class library's `Stopwatch.GetTimestamp` goes through
+    `Interop.Sys`/`System.Native`; on hardware the first `DateTime.UtcNow`
+    version of `FNAStopwatch` hit the same `Interop.Sys` static initializer.
+  - v0.0.11 switches `FNAStopwatch` to `SDL_GetTicks` (P/Invoke into the
+    already-loaded SDL2, which works on this runtime) and initializes the SDL
+    timer subsystem with `SDL_Init(SDL_INIT_TIMER)` in the native bridge before
+    the FNA thread starts.
   - Known limitation: the SDL2 OHOS NativeWindow event pump has no touch/keyboard
     input yet. The minimal runtime also lacks `libmono-native`/`System.Native`,
     so managed `System.IO.File` APIs throw; the FNA probe avoids them, but the

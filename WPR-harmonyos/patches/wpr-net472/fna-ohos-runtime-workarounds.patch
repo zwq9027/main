@@ -300,10 +300,10 @@ index a0fc3b6..551943e 100644
  		<Compile Include="src\Vector2.cs" />
 diff --git a/src/Utilities/FNAStopwatch.cs b/src/Utilities/FNAStopwatch.cs
 new file mode 100644
-index 0000000..c9ebec3
+index 0000000..b1b0f82
 --- /dev/null
 +++ b/src/Utilities/FNAStopwatch.cs
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,94 @@
 +#region License
 +/* FNA - XNA4 Reimplementation for Desktop Platforms
 + * Copyright 2009-2022 Ethan Lee and the MonoGame Team
@@ -315,24 +315,28 @@ index 0000000..c9ebec3
 +
 +#region Using Statements
 +using System;
++using System.Runtime.InteropServices;
 +#endregion
 +
 +namespace Microsoft.Xna.Framework
 +{
 +	/// <summary>
 +	/// Stopwatch replacement for the OHOS AOT+interpreter runtime.
-+	/// System.Diagnostics.Stopwatch.GetTimestamp calls Interop.Sys, which
-+	/// requires System.Native. DateTime.UtcNow uses the runtime clock and does
-+	/// not need that native interop. ElapsedTicks is in 100ns TimeSpan ticks,
-+	/// matching the stopwatch frequency used by FNA.
++	/// Both System.Diagnostics.Stopwatch.GetTimestamp and DateTime.UtcNow call
++	/// Interop.Sys/System.Native in this class library. Use SDL_GetTicks from
++	/// the already-loaded SDL2 library instead. ElapsedTicks is in 100ns
++	/// TimeSpan ticks, matching the stopwatch frequency used by FNA.
 +	/// </summary>
 +	internal sealed class FNAStopwatch
 +	{
 +		public static readonly long Frequency = TimeSpan.TicksPerSecond;
 +		public static readonly bool IsHighResolution = true;
 +
-+		private long started;
-+		private long elapsed;
++		[DllImport("SDL2", EntryPoint = "SDL_GetTicks")]
++		private static extern uint SDL_GetTicks();
++
++		private uint started;
++		private long elapsedMs;
 +		private bool isRunning;
 +
 +		public bool IsRunning
@@ -344,7 +348,10 @@ index 0000000..c9ebec3
 +		{
 +			get
 +			{
-+				return isRunning ? DateTime.UtcNow.Ticks - started + elapsed : elapsed;
++				long totalMs = isRunning
++					? (long)(uint)(SDL_GetTicks() - started) + elapsedMs
++					: elapsedMs;
++				return totalMs * TimeSpan.TicksPerMillisecond;
 +			}
 +		}
 +
@@ -369,7 +376,7 @@ index 0000000..c9ebec3
 +		{
 +			if (!isRunning)
 +			{
-+				started = DateTime.UtcNow.Ticks;
++				started = SDL_GetTicks();
 +				isRunning = true;
 +			}
 +		}
@@ -378,7 +385,7 @@ index 0000000..c9ebec3
 +		{
 +			if (isRunning)
 +			{
-+				elapsed += DateTime.UtcNow.Ticks - started;
++				elapsedMs += (long)(uint)(SDL_GetTicks() - started);
 +				isRunning = false;
 +			}
 +		}
@@ -386,7 +393,7 @@ index 0000000..c9ebec3
 +		public void Reset()
 +		{
 +			started = 0;
-+			elapsed = 0;
++			elapsedMs = 0;
 +			isRunning = false;
 +		}
 +	}

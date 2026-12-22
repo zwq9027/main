@@ -63,6 +63,7 @@ typedef void* (*MonoObjectToStringFn)(void*, void**);
 typedef char* (*MonoStringToUtf8Fn)(void*);
 typedef void (*MonoFreeFn)(void*);
 typedef int (*SDLSetHintFn)(const char*, const char*);
+typedef int (*SDLInitFn)(unsigned int);
 }
 
 std::string gStatus = "not probed";
@@ -93,6 +94,7 @@ static std::mutex g_managedLogMutex;
 static std::string g_managedLogPath;
 static void* g_sdl_handle = nullptr;
 static SDLSetHintFn g_sdl_set_hint = nullptr;
+static SDLInitFn g_sdl_init = nullptr;
 
 // Called by FnaProbe over P/Invoke. Managed File I/O needs System.Native,
 // which the minimal runtime does not provide yet; this writer uses the
@@ -395,6 +397,16 @@ napi_value RunFna(napi_env env, napi_callback_info info) {
             appendNativeLog("SDL_SetHint applied");
         } else {
             appendNativeLog("SDL_SetHint symbol missing");
+        }
+        // FNAStopwatch uses SDL_GetTicks. Initialize the SDL timer subsystem
+        // here (before the managed thread) so the first MediaPlayer timer read
+        // in FrameworkDispatcher.Update does not run before SDL_Init.
+        g_sdl_init = reinterpret_cast<SDLInitFn>(dlsym(sdl, "SDL_Init"));
+        if (g_sdl_init) {
+            int initResult = g_sdl_init(0x00000001u);
+            appendNativeLog("SDL_Init(timer) result=" + std::to_string(initResult));
+        } else {
+            appendNativeLog("SDL_Init symbol missing");
         }
     } else {
         appendNativeLog(std::string("dlopen libSDL2.so failed: ") + dlerror());
