@@ -179,7 +179,7 @@ namespace FnaProbe
             if (_firstUpdate)
             {
                 _firstUpdate = false;
-                ProbeLog.Write($"Update first total={gameTime.TotalGameTime.TotalSeconds:F3}");
+                ProbeLog.Write("Update first total_ms=" + (int)gameTime.TotalGameTime.TotalMilliseconds);
             }
             if (!_exitRequested && gameTime.TotalGameTime.TotalSeconds >= 20.0)
             {

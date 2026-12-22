@@ -77,7 +77,7 @@ are still needed before a real XAP can run.
 
 ## HAP
 
-`dist/WPRInterp-unsigned.hap` (v0.0.11) includes the v0.0.2 WPR.Core probe plus the
+`dist/WPRInterp-unsigned.hap` (v0.0.12) includes the v0.0.2 WPR.Core probe plus the
 first native FNA/SDL2 render path.
 
 - WPR.Core probe: rawfiles `WPR.dll` and `System.dll`, button **Load WPR core**;
@@ -134,6 +134,11 @@ first native FNA/SDL2 render path.
     already-loaded SDL2, which works on this runtime) and initializes the SDL
     timer subsystem with `SDL_Init(SDL_INIT_TIMER)` in the native bridge before
     the FNA thread starts.
+  - v0.0.12: the FNA probe reached `Game.RunLoop` (so the SDL window/GL/FNA3D
+    and `GraphicsDeviceManager.CreateDevice` succeeded) but its own
+    `Update first total={...:F3}` log formatted a `double`, which goes through
+    `System.Number.DoubleToNumber`/`FormatDouble` -> `Interop.Sys` ->
+    `System.Native`. The log now emits integer milliseconds instead.
   - Known limitation: the SDL2 OHOS NativeWindow event pump has no touch/keyboard
     input yet. The minimal runtime also lacks `libmono-native`/`System.Native`,
     so managed `System.IO.File` APIs throw; the FNA probe avoids them, but the
