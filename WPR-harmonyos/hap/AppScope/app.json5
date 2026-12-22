@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.zwq9027.wprinterp",
     "vendor": "zwq9027",
-    "versionCode": 1000005,
-    "versionName": "0.0.6",
+    "versionCode": 1000006,
+    "versionName": "0.0.7",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }

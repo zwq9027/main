@@ -77,7 +77,7 @@ are still needed before a real XAP can run.
 
 ## HAP
 
-`dist/WPRInterp-unsigned.hap` (v0.0.6) includes the v0.0.2 WPR.Core probe plus the
+`dist/WPRInterp-unsigned.hap` (v0.0.7) includes the v0.0.2 WPR.Core probe plus the
 first native FNA/SDL2 render path.
 
 - WPR.Core probe: rawfiles `WPR.dll` and `System.dll`, button **Load WPR core**;
@@ -114,6 +114,11 @@ first native FNA/SDL2 render path.
     `wpr_append_managed_log` P/Invoke, and `runFna` calls
     `FnaProbe.Program.ManagedProbe` first (the native log should contain
     `ManagedProbe result=100`).
+  - v0.0.7 sets the Mono domain application base to `filesDir` with
+    `mono_domain_set_config` and adds an FNA `GetBaseDirectory` fallback to the
+    directory containing `FNA.dll`. This fixes the `FNAPlatform` static
+    initializer `ArgumentNullException` caused by
+    `AppDomain.CurrentDomain.BaseDirectory` being null in the embedded runtime.
   - Known limitation: the SDL2 OHOS NativeWindow event pump has no touch/keyboard
     input yet. The minimal runtime also lacks `libmono-native`/`System.Native`,
     so managed `System.IO.File` APIs throw; the FNA probe avoids them, but the
