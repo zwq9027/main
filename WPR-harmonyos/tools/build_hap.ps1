@@ -22,6 +22,31 @@ try {
   New-Item -ItemType Directory -Force $dist | Out-Null
   $target = Join-Path $dist 'WPRInterp-unsigned.hap'
   Copy-Item $out.FullName $target -Force
+
+  # hvigor's DoNativeStrip rewrites prebuilt ELF file offsets. The Mono runtime
+  # has a third LOAD segment aligned to 0x10000; the rewrite can break that
+  # alignment and segfault on load. Restore the validated prebuilt libs.
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $zip = [System.IO.Compression.ZipFile]::Open($target, 'Update')
+  try {
+    $map = @{
+      'libs/arm64-v8a/libmonointerp.so' = 'hap\entry\libs\arm64-v8a\libmonointerp.so'
+      'libs/arm64-v8a/mscorlib.dll.so' = 'hap\entry\libs\arm64-v8a\mscorlib.dll.so'
+    }
+    foreach ($rel in $map.Keys) {
+      $src = Join-Path $root $map[$rel]
+      if (-not (Test-Path $src)) { throw "missing prebuilt lib: $src" }
+      $entry = $zip.GetEntry($rel)
+      if ($entry) { $entry.Delete() }
+      $newEntry = $zip.CreateEntry($rel, [System.IO.Compression.CompressionLevel]::NoCompression)
+      $si = [System.IO.File]::OpenRead($src)
+      $di = $newEntry.Open()
+      try { $si.CopyTo($di) } finally { $si.Dispose(); $di.Dispose() }
+    }
+  } finally {
+    $zip.Dispose()
+  }
+
   Write-Output "READY: $target"
 } finally {
   Pop-Location

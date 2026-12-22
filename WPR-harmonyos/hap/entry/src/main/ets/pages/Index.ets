@@ -1,14 +1,19 @@
 import wprinterp from 'libwprinterp.so';
 import fs from '@ohos.file.fs';
 
-function stageProbeAssembly(): string {
+function stageRawFile(name: string): void {
   const ctx = getContext();
-  const path = `${ctx.filesDir}/probe.dll`;
-  const data = ctx.resourceManager.getRawFileContentSync('probe.dll');
+  const path = `${ctx.filesDir}/${name}`;
+  const data = ctx.resourceManager.getRawFileContentSync(name);
   const file = fs.openSync(path, fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
   fs.writeSync(file.fd, data.buffer);
   fs.closeSync(file);
-  return path;
+}
+
+function stageProbeAssembly(): string {
+  stageRawFile('mscorlib.dll');
+  stageRawFile('probe.dll');
+  return `${getContext().filesDir}/probe.dll`;
 }
 
 @Entry

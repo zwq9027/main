@@ -1,0 +1,23 @@
+--- a/mono/mini/aot-runtime.c
++++ b/mono/mini/aot-runtime.c
+@@ -2570,6 +2570,20 @@
+ 		g_free (lastaot);
+ 	}
+ 	aot_cache_init ();
++
++	/* WPR-HarmonyOS: allow embedding apps to add AOT image search directories. */
++	{
++		const char *aot_path = g_getenv ("MONO_AOT_PATH");
++		if (aot_path && *aot_path) {
++			char **parts = g_strsplit (aot_path, ":", -1);
++			int i;
++			for (i = 0; parts && parts [i]; ++i) {
++				if (parts [i][0])
++					mono_aot_paths = g_list_append (mono_aot_paths, g_strdup (parts [i]));
++			}
++			g_strfreev (parts);
++		}
++	}
+ }
+ 
+ void
