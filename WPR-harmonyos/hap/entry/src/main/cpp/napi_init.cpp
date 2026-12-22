@@ -89,8 +89,25 @@ static std::string g_fnaStatus = "FNA not started";
 
 static std::mutex g_logMutex;
 static std::string g_logPath;
+static std::mutex g_managedLogMutex;
+static std::string g_managedLogPath;
 static void* g_sdl_handle = nullptr;
 static SDLSetHintFn g_sdl_set_hint = nullptr;
+
+// Called by FnaProbe over P/Invoke. Managed File I/O needs System.Native,
+// which the minimal runtime does not provide yet; this writer uses the
+// working C++ file path instead.
+extern "C" __attribute__((visibility("default"))) void wpr_append_managed_log(const char* message) {
+    if (!message || g_managedLogPath.empty()) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(g_managedLogMutex);
+    std::ofstream f(g_managedLogPath, std::ios::app);
+    if (f) {
+        f << message << "\n";
+        f.flush();
+    }
+}
 
 static std::string dirOf(const char* path) {
     std::string p = path ? path : "";
@@ -333,6 +350,7 @@ napi_value RunFna(napi_env env, napi_callback_info info) {
     }
     g_logPath = baseDir + "/fna_native.log";
     std::string managedLogPath = baseDir + "/fna_managed.log";
+    g_managedLogPath = managedLogPath;
     appendNativeLog("runFna called");
     appendNativeLog("surface=" + std::string(surfaceId) + " size=" + std::to_string(width) + "x" + std::to_string(height));
     appendNativeLog("assembly=" + std::string(path));
@@ -406,6 +424,23 @@ napi_value RunFna(napi_env env, napi_callback_info info) {
             setFnaStatus("FnaProbe.Program.Run() not found");
             clearFnaRunning();
             return;
+        }
+        if (klass) {
+            void* managedProbe = g_get_method(klass, "ManagedProbe", 0);
+            if (managedProbe) {
+                void* probeExc = nullptr;
+                void* probeResult = g_runtime_invoke(managedProbe, nullptr, nullptr, &probeExc);
+                if (probeExc) {
+                    appendNativeLog("ManagedProbe threw");
+                } else if (probeResult) {
+                    int probeValue = *static_cast<int*>(g_unbox(probeResult));
+                    appendNativeLog("ManagedProbe result=" + std::to_string(probeValue));
+                } else {
+                    appendNativeLog("ManagedProbe returned null");
+                }
+            } else {
+                appendNativeLog("ManagedProbe method not found");
+            }
         }
         appendNativeLog("FnaProbe.Program.Run found, invoking");
         setFnaStatus("FNA running");

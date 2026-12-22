@@ -77,7 +77,7 @@ are still needed before a real XAP can run.
 
 ## HAP
 
-`dist/WPRInterp-unsigned.hap` (v0.0.5) includes the v0.0.2 WPR.Core probe plus the
+`dist/WPRInterp-unsigned.hap` (v0.0.6) includes the v0.0.2 WPR.Core probe plus the
 first native FNA/SDL2 render path.
 
 - WPR.Core probe: rawfiles `WPR.dll` and `System.dll`, button **Load WPR core**;
@@ -104,6 +104,18 @@ first native FNA/SDL2 render path.
   - v0.0.5 reserves fixed heights for the stage/status text so the
     XComponent/SDL NativeWindow surface does not resize while status text
     changes, and shows the managed log first in **Show FNA log**.
+  - v0.0.6 adds `fna-ohos-runtime-workarounds.patch`: the minimal AOT+interp
+    runtime crashes in field-like event add (for example
+    `System.AppDomain:add_UnhandledException` / `add_ProcessExit`) and in the
+    FNA Game/GraphicsDeviceManager/Components event subscriptions. The patch
+    removes those optional subscriptions and makes the FNA optional
+    `File.Exists` checks tolerate the missing `System.Native`. FnaProbe now
+    writes its managed log through the native
+    `wpr_append_managed_log` P/Invoke, and `runFna` calls
+    `FnaProbe.Program.ManagedProbe` first (the native log should contain
+    `ManagedProbe result=100`).
   - Known limitation: the SDL2 OHOS NativeWindow event pump has no touch/keyboard
-    input yet; XAP/product-folder bootstrap and `ApplicationLaunch.Start`
-    integration are still pending.
+    input yet. The minimal runtime also lacks `libmono-native`/`System.Native`,
+    so managed `System.IO.File` APIs throw; the FNA probe avoids them, but the
+    WPR Core XAP/product-folder bootstrap will need `libmono-native` before
+    `ApplicationLaunch.Start` can be wired up.

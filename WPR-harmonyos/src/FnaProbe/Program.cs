@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Runtime.InteropServices;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 
@@ -7,16 +8,17 @@ namespace FnaProbe
 {
     internal static class ProbeLog
     {
-        private static readonly string? LogPath = Environment.GetEnvironmentVariable("FNA_PROBE_LOG");
+        // P/Invoke to libwprinterp.so: the minimal Mono runtime has no
+        // System.Native/libmono-native, so managed File I/O throws and the
+        // diagnostics must go through the already-loaded native bridge.
+        [DllImport("wprinterp", EntryPoint = "wpr_append_managed_log", CallingConvention = CallingConvention.Cdecl)]
+        private static extern void NativeAppend([MarshalAs(UnmanagedType.LPStr)] string message);
 
         public static void Write(string message)
         {
             try
             {
-                if (!string.IsNullOrEmpty(LogPath))
-                {
-                    File.AppendAllText(LogPath, $"{DateTime.Now:HH:mm:ss.fff} {message}\n");
-                }
+                NativeAppend(message);
             }
             catch
             {
@@ -46,6 +48,34 @@ namespace FnaProbe
             {
                 ProbeLog.Write("Program.Run exception: " + ex);
                 throw;
+            }
+        }
+
+        public static int FileExistsProbe()
+        {
+            try
+            {
+                return File.Exists("/work/fna_managed/nope") ? 2 : 1;
+            }
+            catch (Exception)
+            {
+                return -1;
+            }
+        }
+
+        // Diagnose System.IO.File/System.Native availability under the
+        // AOT+interpreter runtime. Returns -1 if File I/O throws.
+        public static int FileProbe()
+        {
+            try
+            {
+                bool exists = File.Exists("/work/fna_managed/fileprobe.txt");
+                File.WriteAllText("/work/fna_managed/fileprobe.txt", "ok");
+                return exists ? 2 : 1;
+            }
+            catch (Exception)
+            {
+                return -1;
             }
         }
 

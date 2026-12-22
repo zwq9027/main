@@ -60,6 +60,7 @@ apply_patch() {
 
 apply_patch "$WPR_DIR" "$PATCH_DIR/wpr-core-net472.patch"
 apply_patch "$WPR_DIR/ThirdParty/fna" "$PATCH_DIR/fna-netstandard20.patch"
+apply_patch "$WPR_DIR/ThirdParty/fna" "$PATCH_DIR/fna-ohos-runtime-workarounds.patch"
 apply_patch "$WPR_DIR/ThirdParty/DesktopNotifications" "$PATCH_DIR/desktopnotifications-netstandard20.patch"
 
 export DOTNET_CLI_TELEMETRY_OPTOUT=1

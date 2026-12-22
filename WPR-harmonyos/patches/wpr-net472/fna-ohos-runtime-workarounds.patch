@@ -1,0 +1,184 @@
+diff --git a/src/FNAPlatform/FNAPlatform.cs b/src/FNAPlatform/FNAPlatform.cs
+index e3e378d..8390717 100644
+--- a/src/FNAPlatform/FNAPlatform.cs
++++ b/src/FNAPlatform/FNAPlatform.cs
+@@ -142,7 +142,8 @@ namespace Microsoft.Xna.Framework
+ 
+ 			FNALoggerEXT.Initialize();
+ 
+-			AppDomain.CurrentDomain.ProcessExit += SDL2_FNAPlatform.ProgramExit;
++			// OHOS AOT+interp: AppDomain.ProcessExit add crashes in the minimal
++			// Mono 6.12 interpreter. FNAPlatform quits SDL in Game.Dispose instead.
+ 			TitleLocation = SDL2_FNAPlatform.ProgramInit(args);
+ 
+ 			/* Do this AFTER ProgramInit so the platform library
+diff --git a/src/FNAPlatform/SDL2_FNAPlatform.cs b/src/FNAPlatform/SDL2_FNAPlatform.cs
+index ab0a58f..4f19a6d 100644
+--- a/src/FNAPlatform/SDL2_FNAPlatform.cs
++++ b/src/FNAPlatform/SDL2_FNAPlatform.cs
+@@ -26,6 +26,21 @@ namespace Microsoft.Xna.Framework
+ {
+ 	internal static class SDL2_FNAPlatform
+ 	{
++		// OHOS: the minimal Mono runtime has no libmono-native/System.Native
++		// for File.Exists. Treat optional file checks as absent instead of
++		// throwing from the FNAPlatform static constructor.
++		private static bool SafeFileExists(string path)
++		{
++			try
++			{
++				return File.Exists(path);
++			}
++			catch
++			{
++				return false;
++			}
++		}
++
+ 		#region Static Constants
+ 
+ 		private static string OSVersion;
+@@ -117,7 +132,7 @@ namespace Microsoft.Xna.Framework
+ 				titleLocation,
+ 				"gamecontrollerdb.txt"
+ 			);
+-			if (File.Exists(mappingsDB))
++			if (SafeFileExists(mappingsDB))
+ 			{
+ 				SDL.SDL_SetHint(
+ 					SDL.SDL_HINT_GAMECONTROLLERCONFIG_FILE,
+@@ -716,7 +731,7 @@ namespace Microsoft.Xna.Framework
+ 		private static string INTERNAL_GetIconName(string title)
+ 		{
+ 			string fileIn = Path.Combine(TitleLocation.Path, title);
+-			if (File.Exists(fileIn))
++			if (SafeFileExists(fileIn))
+ 			{
+ 				// If the title and filename work, it just works. Fine.
+ 				return fileIn;
+@@ -728,7 +743,7 @@ namespace Microsoft.Xna.Framework
+ 					TitleLocation.Path,
+ 					INTERNAL_StripBadChars(title)
+ 				);
+-				if (File.Exists(fileIn))
++				if (SafeFileExists(fileIn))
+ 				{
+ 					return fileIn;
+ 				}
+diff --git a/src/Game.cs b/src/Game.cs
+index be1345e..9caac5d 100644
+--- a/src/Game.cs
++++ b/src/Game.cs
+@@ -240,7 +240,9 @@ namespace Microsoft.Xna.Framework
+ 
+ 		public Game()
+ 		{
+-			AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
++			// OHOS AOT+interp: AppDomain.UnhandledException add/remove crashes in
++			// System.AppDomain::add_UnhandledException under the minimal Mono 6.12
++			// interpreter. FNA only uses this for its missing-requirement dialog.
+ 
+ 			LaunchParameters = new LaunchParameters();
+ 			Components = new GameComponentCollection();
+@@ -337,7 +339,7 @@ namespace Microsoft.Xna.Framework
+ 					ContentTypeReaderManager.ClearTypeCreators();
+ 				}
+ 
+-				AppDomain.CurrentDomain.UnhandledException -= OnUnhandledException;
++				// OHOS AOT+interp: see constructor; do not touch AppDomain.UnhandledException.
+ 
+ 				isDisposed = true;
+ 			}
+@@ -649,15 +651,12 @@ namespace Microsoft.Xna.Framework
+ 				Services.GetService(typeof(IGraphicsDeviceService));
+ 			if (graphicsDeviceService != null)
+ 			{
+-				graphicsDeviceService.DeviceDisposing += (o, e) => UnloadContent();
++				// OHOS AOT+interp: no event add. The device already exists here
++				// because DoInitialize calls CreateDevice before Initialize.
+ 				if (graphicsDeviceService.GraphicsDevice != null)
+ 				{
+ 					LoadContent();
+ 				}
+-				else
+-				{
+-					graphicsDeviceService.DeviceCreated += (o, e) => LoadContent();
+-				}
+ 			}
+ 		}
+ 
+@@ -787,8 +786,8 @@ namespace Microsoft.Xna.Framework
+ 			{
+ 				CategorizeComponent(Components[i]);
+ 			}
+-			Components.ComponentAdded += OnComponentAdded;
+-			Components.ComponentRemoved += OnComponentRemoved;
++			// OHOS AOT+interp: no component event subscriptions. Components added
++			// before Initialize are still categorized below.
+ 		}
+ 
+ 		private void CategorizeComponent(IGameComponent component)
+@@ -800,7 +799,6 @@ namespace Microsoft.Xna.Framework
+ 				{
+ 					SortUpdateable(updateable);
+ 				}
+-				updateable.UpdateOrderChanged += OnUpdateOrderChanged;
+ 			}
+ 
+ 			IDrawable drawable = component as IDrawable;
+@@ -810,7 +808,6 @@ namespace Microsoft.Xna.Framework
+ 				{
+ 					SortDrawable(drawable);
+ 				}
+-				drawable.DrawOrderChanged += OnDrawOrderChanged;
+ 			}
+ 		}
+ 
+diff --git a/src/GraphicsDeviceManager.cs b/src/GraphicsDeviceManager.cs
+index c7319d3..51b29d7 100644
+--- a/src/GraphicsDeviceManager.cs
++++ b/src/GraphicsDeviceManager.cs
+@@ -219,7 +219,8 @@ namespace Microsoft.Xna.Framework
+ 			prefsChanged = true;
+ 			useResizedBackBuffer = false;
+ 			supportsOrientations = FNAPlatform.SupportsOrientationChanges();
+-			game.Window.ClientSizeChanged += INTERNAL_OnClientSizeChanged;
++			// OHOS AOT+interp: field-like event add crashes in the interpreter.
++			// The window is created by CreateDevice; NativeWindow does not resize.
+ 		}
+ 
+ 		#endregion
+@@ -549,9 +550,7 @@ namespace Microsoft.Xna.Framework
+ 				gdi.GraphicsProfile,
+ 				gdi.PresentationParameters
+ 			);
+-			graphicsDevice.Disposing += OnDeviceDisposing;
+-			graphicsDevice.DeviceResetting += OnDeviceResetting;
+-			graphicsDevice.DeviceReset += OnDeviceReset;
++			// OHOS AOT+interp: no GraphicsDevice event subscriptions.
+ 
+ 			// Call the DeviceCreated Event
+ 			OnDeviceCreated(this, EventArgs.Empty);
+diff --git a/src/Utilities/FNADllMap.cs b/src/Utilities/FNADllMap.cs
+index a0fc3b6..551943e 100644
+--- a/src/Utilities/FNADllMap.cs
++++ b/src/Utilities/FNADllMap.cs
+@@ -107,7 +107,17 @@ namespace Microsoft.Xna.Framework
+ 				assemblyPath,
+ 				assembly.GetName().Name + ".dll.config"
+ 			);
+-			if (!File.Exists(xmlPath))
++			bool xmlExists;
++			try
++			{
++				xmlExists = File.Exists(xmlPath);
++			}
++			catch
++			{
++				// OHOS: no System.Native; use the default library names.
++				return;
++			}
++			if (!xmlExists)
+ 			{
+ 				// Let's hope for the best...
+ 				return;
