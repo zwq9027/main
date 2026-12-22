@@ -51,6 +51,36 @@ namespace FnaProbe
             }
         }
 
+        [DllImport("System.Native", EntryPoint = "SystemNative_GetTimestamp", CallingConvention = CallingConvention.Cdecl, SetLastError = false)]
+        private static extern long NativeGetTimestamp();
+
+        [DllImport("System.Native", EntryPoint = "SystemNative_GetTimestamp", CallingConvention = CallingConvention.Cdecl, SetLastError = true)]
+        private static extern long NativeGetTimestampLastError();
+
+        public static int TimestampProbe()
+        {
+            try
+            {
+                return NativeGetTimestamp() != 0 ? 1 : 0;
+            }
+            catch (Exception)
+            {
+                return -1;
+            }
+        }
+
+        public static int TimestampLastErrorProbe()
+        {
+            try
+            {
+                return NativeGetTimestampLastError() != 0 ? 2 : 0;
+            }
+            catch (Exception)
+            {
+                return -1;
+            }
+        }
+
         public static int FileExistsProbe()
         {
             try

@@ -182,6 +182,37 @@ index c7319d3..51b29d7 100644
  
  			// Call the DeviceCreated Event
  			OnDeviceCreated(this, EventArgs.Empty);
+diff --git a/src/Media/MediaPlayer.cs b/src/Media/MediaPlayer.cs
+index cb62c6c..6b66dd6 100644
+--- a/src/Media/MediaPlayer.cs
++++ b/src/Media/MediaPlayer.cs
+@@ -153,7 +153,25 @@ namespace Microsoft.Xna.Framework.Media
+ 		 */
+ 		private static Stopwatch timer = new Stopwatch();
+ 
+-		private static readonly Random random = new Random();
++		// OHOS AOT+interp: System.Random's static constructor calls
++		// Interop.GetRandomBytes (System.Native), which this runtime lacks.
++		// Use a deterministic in-assembly LCG for shuffle mode instead.
++		private sealed class FNARandom
++		{
++			private uint state = 0x12345678u;
++
++			public int Next(int maxValue)
++			{
++				if (maxValue <= 0)
++				{
++					return 0;
++				}
++				state = state * 1664525u + 1013904223u;
++				return (int)(state % (uint)maxValue);
++			}
++		}
++
++		private static readonly FNARandom random = new FNARandom();
+ 
+ 		#endregion
+ 
 diff --git a/src/Utilities/FNADllMap.cs b/src/Utilities/FNADllMap.cs
 index a0fc3b6..551943e 100644
 --- a/src/Utilities/FNADllMap.cs

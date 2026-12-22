@@ -77,7 +77,7 @@ are still needed before a real XAP can run.
 
 ## HAP
 
-`dist/WPRInterp-unsigned.hap` (v0.0.8) includes the v0.0.2 WPR.Core probe plus the
+`dist/WPRInterp-unsigned.hap` (v0.0.9) includes the v0.0.2 WPR.Core probe plus the
 first native FNA/SDL2 render path.
 
 - WPR.Core probe: rawfiles `WPR.dll` and `System.dll`, button **Load WPR core**;
@@ -120,8 +120,17 @@ first native FNA/SDL2 render path.
     `ensureMonoInitialized` in this AOT+interp runtime, before any managed code
     could run. The fallback alone fixes the `FNAPlatform` static initializer
     `ArgumentNullException` without touching the runtime domain setup.
+  - v0.0.9 replaces FNA `MediaPlayer`'s `System.Random` field with a small
+    deterministic LCG. `System.Random`'s static constructor calls
+    `Interop.GetRandomBytes` (`System.Native`), which throws
+    `DllNotFoundException` in this runtime and made the `MediaPlayer` static
+    constructor fail from `FrameworkDispatcher.Update`/`Game..ctor`.
   - Known limitation: the SDL2 OHOS NativeWindow event pump has no touch/keyboard
     input yet. The minimal runtime also lacks `libmono-native`/`System.Native`,
     so managed `System.IO.File` APIs throw; the FNA probe avoids them, but the
     WPR Core XAP/product-folder bootstrap will need `libmono-native` before
-    `ApplicationLaunch.Start` can be wired up.
+    `ApplicationLaunch.Start` can be wired up. A standalone musl
+    `libSystem.Native.so` was built from the corefx PAL sources and loaded via
+    dllmap, but P/Invoke into it from this AOT+interp runtime currently crashes
+    in the runtime's P/Invoke stub (`SystemNative_GetTimestamp`) or hangs
+    (`File.Exists`), so `System.Native` is not shippable yet.
