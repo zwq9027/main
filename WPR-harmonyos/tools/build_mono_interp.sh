@@ -50,6 +50,18 @@ if ! grep -q 'WPR-HarmonyOS' mono/mini/tramp-arm64.c; then
   patch -p1 < "$root/patches/mono-6.12-mini-arm64-nojit.patch"
 fi
 
+# AOT image search path (MONO_AOT_PATH) and no-remoting field wrappers.
+# The minimal no-JIT interpreter cannot transform Mono's runtime-generated
+# remoting ldfld/ldflda/stfld wrappers; AppDomain and MarshalByRefObject
+# event accessors otherwise segfault in the interpreter. This embedded
+# single-AppDomain runtime does not require remoting.
+if ! grep -q 'MONO_AOT_PATH' mono/mini/aot-runtime.c; then
+  patch -p1 < "$root/patches/mono-6.12-aot-path-env.patch"
+fi
+if ! grep -q 'if (0 && ((mono_class_is_marshalbyref' mono/mini/method-to-ir.c; then
+  patch -p1 < "$root/patches/mono-6.12-no-remoting-field-wrappers.patch"
+fi
+
 make -C mono/mini -j3 mono-sgen
 
 echo "=== runtime check ==="

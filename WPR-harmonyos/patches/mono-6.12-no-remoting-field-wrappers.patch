@@ -1,0 +1,52 @@
+--- a/mono/mini/method-to-ir.c
++++ b/mono/mini/method-to-ir.c
+@@ -9236,7 +9236,7 @@
+ 				if (target_type_is_incompatible (cfg, field->type, sp [1]))
+ 					UNVERIFIED;
+ #ifndef DISABLE_REMOTING
+-				if ((mono_class_is_marshalbyref (klass) && !MONO_CHECK_THIS (sp [0])) || mono_class_is_contextbound (klass) || klass == mono_defaults.marshalbyrefobject_class) {
++				if (0 && ((mono_class_is_marshalbyref (klass) && !MONO_CHECK_THIS (sp [0])) || mono_class_is_contextbound (klass) || klass == mono_defaults.marshalbyrefobject_class)) {
+ 					MonoMethod *stfld_wrapper = mono_marshal_get_stfld_wrapper (field->type); 
+ 					MonoInst *iargs [5];
+ 
+@@ -9312,7 +9312,7 @@
+ 			}
+ 
+ #ifndef DISABLE_REMOTING
+-			if (is_instance && ((mono_class_is_marshalbyref (klass) && !MONO_CHECK_THIS (sp [0])) || mono_class_is_contextbound (klass) || klass == mono_defaults.marshalbyrefobject_class)) {
++			if (0 && is_instance && ((mono_class_is_marshalbyref (klass) && !MONO_CHECK_THIS (sp [0])) || mono_class_is_contextbound (klass) || klass == mono_defaults.marshalbyrefobject_class)) {
+ 				MonoMethod *wrapper = (il_op == MONO_CEE_LDFLDA) ? mono_marshal_get_ldflda_wrapper (field->type) : mono_marshal_get_ldfld_wrapper (field->type); 
+ 				MonoInst *iargs [4];
+ 
+--- a/mono/mini/interp/transform.c
++++ b/mono/mini/interp/transform.c
+@@ -4654,7 +4654,7 @@
+ 			gboolean is_static = !!(ftype->attrs & FIELD_ATTRIBUTE_STATIC);
+ 			mono_class_init_internal (klass);
+ #ifndef DISABLE_REMOTING
+-			if (m_class_get_marshalbyref (klass) || mono_class_is_contextbound (klass) || klass == mono_defaults.marshalbyrefobject_class) {
++			if (0 && (m_class_get_marshalbyref (klass) || mono_class_is_contextbound (klass) || klass == mono_defaults.marshalbyrefobject_class)) {
+ 				g_assert (!is_static);
+ 				int offset = m_class_is_valuetype (klass) ? field->offset - MONO_ABI_SIZEOF (MonoObject) : field->offset;
+ 
+@@ -4708,9 +4708,9 @@
+ 			MonoClass *field_klass = mono_class_from_mono_type_internal (ftype);
+ 			mt = mint_type (m_class_get_byval_arg (field_klass));
+ #ifndef DISABLE_REMOTING
+-			if ((m_class_get_marshalbyref (klass) && !(signature->hasthis && td->last_ins->opcode == MINT_LDARG_P0)) ||
++			if (0 && ((m_class_get_marshalbyref (klass) && !(signature->hasthis && td->last_ins->opcode == MINT_LDARG_P0)) ||
+ 					mono_class_is_contextbound (klass) ||
+-					klass == mono_defaults.marshalbyrefobject_class) {
++					klass == mono_defaults.marshalbyrefobject_class)) {
+ 				g_assert (!is_static);
+ 				interp_add_ins (td, mt == MINT_TYPE_VT ? MINT_LDRMFLD_VT :  MINT_LDRMFLD);
+ 				td->last_ins->data [0] = get_data_item_index (td, field);
+@@ -4781,7 +4781,7 @@
+ 			BARRIER_IF_VOLATILE (td, MONO_MEMORY_BARRIER_REL);
+ 
+ #ifndef DISABLE_REMOTING
+-			if (m_class_get_marshalbyref (klass)) {
++			if (0 && m_class_get_marshalbyref (klass)) {
+ 				g_assert (!is_static);
+ 				interp_add_ins (td, mt == MINT_TYPE_VT ? MINT_STRMFLD_VT : MINT_STRMFLD);
+ 				td->last_ins->data [0] = get_data_item_index (td, field);

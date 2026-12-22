@@ -6,6 +6,7 @@ PORT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 WPR_DIR="${WPR_DIR:-$PORT_ROOT/../WPR}"
 FNA_MANAGED="${FNA_MANAGED:-$WPR_DIR/ThirdParty/fna/bin/Debug/netstandard2.0/FNA.dll}"
 FNA_GAME="${FNA_GAME:-$PORT_ROOT/src/FnaProbe/bin/Debug/netstandard2.0/FnaProbe.dll}"
+WPR_CORE="${WPR_CORE:-$WPR_DIR/Core/WPR/bin/Debug/net472}"
 MONO45="${MONO45:-/usr/lib/mono/4.5}"
 OUT="${OUT:-$PORT_ROOT/hap/entry/src/main/resources/rawfile/fna_runtime.zip}"
 
@@ -33,6 +34,23 @@ trap 'rm -rf "$STAGE"' EXIT
 cp -aL "$MONO45/." "$STAGE/"
 cp "$FNA_MANAGED" "$STAGE/FNA.dll"
 cp "$FNA_GAME" "$STAGE/FnaProbe.dll"
+
+# WPR.Core and its NuGet dependencies. Only copy assemblies Mono's 4.5 BCL
+# does not already provide, so the runtime keeps using its own BCL types.
+if [ ! -f "$WPR_CORE/WPR.dll" ]; then
+    echo "WPR core not built: $WPR_CORE/WPR.dll" >&2
+    exit 1
+fi
+for f in "$WPR_CORE"/*.dll; do
+    base="$(basename "$f")"
+    if [ "$base" = "FNA.dll" ]; then
+        continue
+    fi
+    if [ -f "$MONO45/$base" ]; then
+        continue
+    fi
+    cp "$f" "$STAGE/$base"
+done
 
 mkdir -p "$(dirname "$OUT")"
 rm -f "$OUT"

@@ -62,6 +62,12 @@ apply_patch "$WPR_DIR" "$PATCH_DIR/wpr-core-net472.patch"
 apply_patch "$WPR_DIR/ThirdParty/fna" "$PATCH_DIR/fna-netstandard20.patch"
 apply_patch "$WPR_DIR/ThirdParty/fna" "$PATCH_DIR/fna-ohos-runtime-workarounds.patch"
 apply_patch "$WPR_DIR/ThirdParty/DesktopNotifications" "$PATCH_DIR/desktopnotifications-netstandard20.patch"
+# HarmonyOS host overlay (final versions after the legacy WPR patches).
+# The minimal AOT+interpreter runtime cannot use AppDomain event subscriptions
+# or WPR's EF/SQLite installer, so these files replace/complete the generic ones.
+cp -f "$PATCH_DIR/files/ApplicationLaunch.cs" "$WPR_DIR/Core/WPR/ApplicationLaunch.cs"
+cp -f "$PATCH_DIR/files/WprHarmonyHost.cs" "$WPR_DIR/Core/WPR/WprHarmonyHost.cs"
+
 
 export DOTNET_CLI_TELEMETRY_OPTOUT=1
 export DOTNET_NOLOGO=1

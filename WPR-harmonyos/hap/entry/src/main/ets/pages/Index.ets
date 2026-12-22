@@ -1,9 +1,10 @@
 import wprinterp from 'libwprinterp.so';
 import fs from '@ohos.file.fs';
 import zlib from '@ohos.zlib';
+import picker from '@ohos.file.picker';
 
 const FNA_RUNTIME_ZIP = 'fna_runtime.zip';
-const FNA_RUNTIME_REV = '0.0.14';
+const FNA_RUNTIME_REV = '0.0.15';
 const FNA_DIR_NAME = 'fna';
 
 function stageRawFile(name: string, destName?: string): string {
@@ -37,19 +38,6 @@ function readLogTail(name: string, maxChars: number): string {
   } catch (e) {
     return '(missing)';
   }
-}
-
-function stageProbeAssembly(): string {
-  stageRawFile('mscorlib.dll');
-  stageRawFile('probe.dll');
-  return `${getContext().filesDir}/probe.dll`;
-}
-
-function stageWprAssembly(): string {
-  stageRawFile('mscorlib.dll');
-  stageRawFile('System.dll');
-  stageRawFile('WPR.dll');
-  return `${getContext().filesDir}/WPR.dll`;
 }
 
 async function stageFnaRuntime(): Promise<string> {
@@ -86,6 +74,31 @@ async function stageFnaRuntime(): Promise<string> {
   return `${fnaDir}/FnaProbe.dll`;
 }
 
+function removeDirIfExists(path: string): void {
+  try {
+    fs.rmdirSync(path);
+  } catch (e) {
+    // Directory did not exist.
+  }
+}
+
+async function extractXap(uri: string): Promise<string> {
+  const ctx = getContext();
+  const zipPath = `${ctx.filesDir}/import.xap`;
+  const src = fs.openSync(uri, fs.OpenMode.READ_ONLY);
+  try {
+    fs.copyFileSync(src.fd, zipPath, 0);
+  } finally {
+    fs.closeSync(src);
+  }
+
+  const stage = `${ctx.filesDir}/xap_stage`;
+  removeDirIfExists(stage);
+  fs.mkdirSync(stage);
+  await zlib.decompressFile(zipPath, stage);
+  return stage;
+}
+
 class FnaSurfaceController extends XComponentController {
   public surfaceId: string = '';
   public surfaceWidth: number = 0;
@@ -113,16 +126,20 @@ class FnaSurfaceController extends XComponentController {
 @Entry
 @Component
 struct Index {
-  @State report: string = 'Tap a button to exercise the Mono runtime and WPR.Core.';
+  @State report: string = 'Choose a WP7/8 XAP to install and run.';
   @State stageStatus: string = '';
   @State fnaStatus: string = 'FNA not started';
+  @State wprStatus: string = 'WPR not started';
+  @State showDebug: boolean = false;
   private controller: FnaSurfaceController = new FnaSurfaceController();
   private timerId: number = -1;
 
   aboutToAppear(): void {
     this.timerId = setInterval(() => {
-      const status: string = wprinterp.getFnaStatus();
-      this.fnaStatus = status.length > 400 ? `${status.substring(0, 400)}...` : status;
+      const wpr: string = wprinterp.getWprStatus();
+      this.wprStatus = wpr.length > 400 ? `${wpr.substring(0, 400)}...` : wpr;
+      const fna: string = wprinterp.getFnaStatus();
+      this.fnaStatus = fna.length > 400 ? `${fna.substring(0, 400)}...` : fna;
     }, 1000);
   }
 
@@ -133,9 +150,13 @@ struct Index {
     }
   }
 
+  private surfaceReady(): boolean {
+    return this.controller.surfaceId !== '' && this.controller.surfaceWidth > 0 && this.controller.surfaceHeight > 0;
+  }
+
   private async startFna(): Promise<void> {
     appendStageLog(`=== startFna ${new Date().toISOString()} ===`);
-    if (this.controller.surfaceId === '' || this.controller.surfaceWidth <= 0 || this.controller.surfaceHeight <= 0) {
+    if (!this.surfaceReady()) {
       this.stageStatus = 'FNA surface not ready yet';
       appendStageLog('surface not ready');
       return;
@@ -159,58 +180,220 @@ struct Index {
     }
   }
 
+  private async chooseXapAndRun(): Promise<void> {
+    appendStageLog('=== chooseXapAndRun ===');
+    if (!this.surfaceReady()) {
+      this.stageStatus = 'Surface not ready yet';
+      return;
+    }
+
+    try {
+      const options: picker.DocumentSelectOptions = new picker.DocumentSelectOptions();
+      options.maxSelectNumber = 1;
+      const documentPicker: picker.DocumentViewPicker = new picker.DocumentViewPicker(getContext());
+      const uris: string[] = await documentPicker.select(options);
+      if (!uris || uris.length === 0) {
+        this.stageStatus = 'No XAP selected';
+        return;
+      }
+
+      this.stageStatus = 'Copying and extracting XAP...';
+      const xapDir: string = await extractXap(uris[0]);
+      appendStageLog(`xap extracted: ${xapDir}`);
+
+      this.stageStatus = 'Staging runtime...';
+      await stageFnaRuntime();
+
+      const ctx = getContext();
+      const runtimeDll: string = `${ctx.filesDir}/${FNA_DIR_NAME}/WPR.dll`;
+      this.stageStatus = 'Installing XAP (patching DLLs)...';
+      this.report = wprinterp.runXap(
+        runtimeDll,
+        this.controller.surfaceId,
+        this.controller.surfaceWidth,
+        this.controller.surfaceHeight,
+        ctx.filesDir,
+        xapDir
+      );
+      appendStageLog(`runXap returned: ${this.report}`);
+    } catch (err) {
+      this.stageStatus = `XAP failed: ${JSON.stringify(err)}`;
+      appendStageLog(`chooseXapAndRun failed: ${JSON.stringify(err)}`);
+    }
+  }
+
+  private async runLastGame(): Promise<void> {
+    appendStageLog('=== runLastGame ===');
+    if (!this.surfaceReady()) {
+      this.stageStatus = 'Surface not ready yet';
+      return;
+    }
+
+    try {
+      this.stageStatus = 'Staging runtime...';
+      await stageFnaRuntime();
+      const ctx = getContext();
+      const runtimeDll: string = `${ctx.filesDir}/${FNA_DIR_NAME}/WPR.dll`;
+      this.stageStatus = 'Starting last game...';
+      this.report = wprinterp.runWpr(
+        runtimeDll,
+        this.controller.surfaceId,
+        this.controller.surfaceWidth,
+        this.controller.surfaceHeight,
+        ctx.filesDir
+      );
+      appendStageLog(`runWpr returned: ${this.report}`);
+    } catch (err) {
+      this.stageStatus = `WPR start failed: ${JSON.stringify(err)}`;
+      appendStageLog(`runLastGame failed: ${JSON.stringify(err)}`);
+    }
+  }
+
+  private async runBuiltinTestXap(): Promise<void> {
+    appendStageLog('=== runBuiltinTestXap ===');
+    if (!this.surfaceReady()) {
+      this.stageStatus = 'Surface not ready yet';
+      return;
+    }
+
+    try {
+      this.stageStatus = 'Extracting built-in test XAP...';
+      const ctx = getContext();
+      const zipPath = stageRawFile('test_fnaprobe.xap');
+      const stage = `${ctx.filesDir}/xap_stage`;
+      removeDirIfExists(stage);
+      fs.mkdirSync(stage);
+      await zlib.decompressFile(zipPath, stage);
+
+      this.stageStatus = 'Staging runtime...';
+      await stageFnaRuntime();
+      const runtimeDll: string = `${ctx.filesDir}/${FNA_DIR_NAME}/WPR.dll`;
+      this.stageStatus = 'Installing built-in test XAP...';
+      this.report = wprinterp.runXap(
+        runtimeDll,
+        this.controller.surfaceId,
+        this.controller.surfaceWidth,
+        this.controller.surfaceHeight,
+        ctx.filesDir,
+        stage
+      );
+      appendStageLog(`runXap(builtin) returned: ${this.report}`);
+    } catch (err) {
+      this.stageStatus = `built-in XAP failed: ${JSON.stringify(err)}`;
+      appendStageLog(`runBuiltinTestXap failed: ${JSON.stringify(err)}`);
+    }
+  }
+
+  private async runSelfTest(): Promise<void> {
+    try {
+      this.stageStatus = 'Running WPR file self-test...';
+      await stageFnaRuntime();
+      const ctx = getContext();
+      const runtimeDll: string = `${ctx.filesDir}/${FNA_DIR_NAME}/WPR.dll`;
+      this.report = wprinterp.runWprSelfTest(runtimeDll, ctx.filesDir);
+      this.stageStatus = 'WPR file self-test finished';
+    } catch (err) {
+      this.stageStatus = `self-test failed: ${JSON.stringify(err)}`;
+    }
+  }
+
+  private showWprLog(): void {
+    const host = readLogTail('wpr_host.log', 4000);
+    const nativeLog = readLogTail('wpr_native.log', 2000);
+    const stage = readLogTail('fna_stage.log', 1200);
+    this.report = `--- WPR host ---\n${host}\n--- WPR native ---\n${nativeLog}\n--- stage ---\n${stage}`;
+  }
+
+  private showFnaLog(): void {
+    const stage = readLogTail('fna_stage.log', 1500);
+    const nativeLog = readLogTail('fna_native.log', 2000);
+    const managed = readLogTail('fna_managed.log', 2500);
+    this.report = `--- managed ---\n${managed}\n--- native ---\n${nativeLog}\n--- stage ---\n${stage}`;
+  }
+
   build() {
     Column() {
-      Text('WPR -> HarmonyOS native port')
-        .fontSize(22)
+      Text('WPR -> HarmonyOS')
+        .fontSize(20)
         .fontWeight(FontWeight.Bold)
-        .margin({ top: 24, bottom: 12 })
+        .margin({ top: 16, bottom: 8 })
 
-      Button('Probe runtime')
+      Button('Choose XAP & Run')
         .width('80%')
-        .margin({ bottom: 10 })
+        .margin({ bottom: 8 })
         .onClick(() => {
-          this.report = wprinterp.probeRuntime();
+          this.chooseXapAndRun();
         })
 
-      Button('Run IL probe')
+      Button('Run last game')
         .width('80%')
-        .margin({ bottom: 10 })
+        .margin({ bottom: 8 })
         .onClick(() => {
-          try {
-            this.report = wprinterp.runIlProbe(stageProbeAssembly());
-          } catch (err) {
-            this.report = `stage/run failed: ${JSON.stringify(err)}`;
-          }
+          this.runLastGame();
         })
 
-      Button('Load WPR core')
+      Button('Show WPR log')
         .width('80%')
-        .margin({ bottom: 10 })
+        .margin({ bottom: 8 })
         .onClick(() => {
-          try {
-            this.report = wprinterp.runWprProbe(stageWprAssembly());
-          } catch (err) {
-            this.report = `stage/run failed: ${JSON.stringify(err)}`;
-          }
+          this.showWprLog();
         })
 
-      Button('Start FNA (SDL2)')
-        .width('80%')
-        .margin({ bottom: 10 })
+      Button(this.showDebug ? 'Hide diagnostics' : 'Diagnostics')
+        .width('50%')
+        .height(30)
+        .fontSize(12)
+        .margin({ bottom: 8 })
         .onClick(() => {
-          this.startFna();
+          this.showDebug = !this.showDebug;
         })
 
-      Button('Show FNA log')
-        .width('80%')
-        .margin({ bottom: 12 })
-        .onClick(() => {
-          const stage = readLogTail('fna_stage.log', 1500);
-          const nativeLog = readLogTail('fna_native.log', 2000);
-          const managed = readLogTail('fna_managed.log', 2500);
-          this.report = `--- managed ---\n${managed}\n--- native ---\n${nativeLog}\n--- stage ---\n${stage}`;
-        })
+      if (this.showDebug) {
+        Button('Probe runtime')
+          .width('60%')
+          .height(32)
+          .fontSize(12)
+          .margin({ bottom: 6 })
+          .onClick(() => {
+            this.report = wprinterp.probeRuntime();
+          })
+
+        Button('Start FNA probe (SDL2)')
+          .width('60%')
+          .height(32)
+          .fontSize(12)
+          .margin({ bottom: 6 })
+          .onClick(() => {
+            this.startFna();
+          })
+
+        Button('Run built-in test XAP')
+          .width('60%')
+          .height(32)
+          .fontSize(12)
+          .margin({ bottom: 6 })
+          .onClick(() => {
+            this.runBuiltinTestXap();
+          })
+
+        Button('WPR file self-test')
+          .width('60%')
+          .height(32)
+          .fontSize(12)
+          .margin({ bottom: 6 })
+          .onClick(() => {
+            this.runSelfTest();
+          })
+
+        Button('Show FNA log')
+          .width('60%')
+          .height(32)
+          .fontSize(12)
+          .margin({ bottom: 8 })
+          .onClick(() => {
+            this.showFnaLog();
+          })
+      }
 
       Text(this.stageStatus)
         .fontSize(11)
@@ -218,16 +401,16 @@ struct Index {
         .textAlign(TextAlign.Start)
         .width('92%')
         .maxLines(2)
-        .height(44)
+        .height(40)
         .margin({ bottom: 2 })
 
-      Text(this.fnaStatus)
+      Text(this.wprStatus)
         .fontSize(11)
         .fontFamily('monospace')
         .textAlign(TextAlign.Start)
         .width('92%')
-        .maxLines(6)
-        .height(90)
+        .maxLines(5)
+        .height(74)
         .margin({ bottom: 6 })
 
       Scroll() {
@@ -237,7 +420,7 @@ struct Index {
           .textAlign(TextAlign.Start)
           .width('100%')
       }
-      .height(120)
+      .height(110)
       .width('92%')
       .backgroundColor('#1F1F1F')
       .padding(8)

@@ -5,3 +5,5 @@ tools/s
 tools/setup_ssh*
 src/FnaProbe/bin/
 src/FnaProbe/obj/
+src/*/bin/
+src/*/obj/
