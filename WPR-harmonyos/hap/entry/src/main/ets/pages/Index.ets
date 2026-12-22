@@ -3,6 +3,7 @@ import fs from '@ohos.file.fs';
 import zlib from '@ohos.zlib';
 import picker from '@ohos.file.picker';
 
+const APP_VERSION = '0.0.18';
 const FNA_RUNTIME_ZIP = 'fna_runtime.zip';
 const FNA_RUNTIME_REV = '0.0.17';
 const FNA_DIR_NAME = 'fna';
@@ -131,11 +132,12 @@ struct Index {
   @State fnaStatus: string = 'FNA not started';
   @State wprStatus: string = 'WPR not started';
   @State showDebug: boolean = false;
+  @State touchStatus: string = 'touch: no event yet';
   private controller: FnaSurfaceController = new FnaSurfaceController();
   private timerId: number = -1;
   private touchWidth: number = 0;
   private touchHeight: number = 0;
-  private touchDownLogged: boolean = false;
+  private touchEventLogged: boolean = false;
 
   aboutToAppear(): void {
     this.timerId = setInterval(() => {
@@ -209,7 +211,8 @@ struct Index {
 
       const ctx = getContext();
       const runtimeDll: string = `${ctx.filesDir}/${FNA_DIR_NAME}/WPR.dll`;
-      this.touchDownLogged = false;
+      this.touchEventLogged = false;
+      this.touchStatus = 'touch: waiting (press during game)';
       this.stageStatus = 'Installing XAP (patching DLLs)...';
       this.report = wprinterp.runXap(
         runtimeDll,
@@ -238,7 +241,8 @@ struct Index {
       await stageFnaRuntime();
       const ctx = getContext();
       const runtimeDll: string = `${ctx.filesDir}/${FNA_DIR_NAME}/WPR.dll`;
-      this.touchDownLogged = false;
+      this.touchEventLogged = false;
+      this.touchStatus = 'touch: waiting (press during game)';
       this.stageStatus = 'Starting last game...';
       this.report = wprinterp.runWpr(
         runtimeDll,
@@ -273,7 +277,8 @@ struct Index {
       this.stageStatus = 'Staging runtime...';
       await stageFnaRuntime();
       const runtimeDll: string = `${ctx.filesDir}/${FNA_DIR_NAME}/WPR.dll`;
-      this.touchDownLogged = false;
+      this.touchEventLogged = false;
+      this.touchStatus = 'touch: waiting (press during game)';
       this.stageStatus = 'Installing built-in test XAP...';
       this.report = wprinterp.runXap(
         runtimeDll,
@@ -305,6 +310,8 @@ struct Index {
 
   private handleTouch(event: TouchEvent): void {
     if (!event.changedTouches || event.changedTouches.length === 0) {
+      this.touchStatus = 'touch event without changedTouches';
+      appendStageLog('touch event without changedTouches');
       return;
     }
     const changed: TouchObject[] = event.changedTouches;
@@ -316,17 +323,42 @@ struct Index {
     } else if (event.type === TouchType.Up) {
       action = 2;
     }
-    if (this.touchWidth <= 0 || this.touchHeight <= 0) {
+    const pxWidth: number = this.controller.surfaceWidth;
+    const pxHeight: number = this.controller.surfaceHeight;
+    const useSurfacePixels: boolean = pxWidth > 0 && pxHeight > 0;
+    if (!useSurfacePixels && (this.touchWidth <= 0 || this.touchHeight <= 0)) {
+      this.touchStatus = `touch but surface not ready (${pxWidth}x${pxHeight})`;
+      appendStageLog(`touch without dimensions surface=${pxWidth}x${pxHeight} area=${this.touchWidth}x${this.touchHeight}`);
       return;
     }
+    const uiContext = this.getUIContext();
     for (let i = 0; i < changed.length; i++) {
       const touch: TouchObject = changed[i];
-      const x: number = touch.x / this.touchWidth;
-      const y: number = touch.y / this.touchHeight;
-      const result: string = wprinterp.sendTouch(action, touch.id, x, y);
-      if (action === 0 && !this.touchDownLogged) {
-        this.touchDownLogged = true;
-        appendStageLog(`touch down id=${touch.id} x=${touch.x} y=${touch.y} area=${this.touchWidth}x${this.touchHeight} => ${result}`);
+      let x: number = 0;
+      let y: number = 0;
+      if (useSurfacePixels) {
+        x = uiContext.vp2px(touch.x) / pxWidth;
+        y = uiContext.vp2px(touch.y) / pxHeight;
+      } else {
+        x = touch.x / this.touchWidth;
+        y = touch.y / this.touchHeight;
+      }
+      let result: string = 'sendTouch not called';
+      try {
+        result = wprinterp.sendTouch(action, touch.id, x, y);
+      } catch (err) {
+        result = `sendTouch threw ${JSON.stringify(err)}`;
+      }
+      if (action === 0) {
+        this.touchStatus = `touch down id=${touch.id} n=${x.toFixed(3)},${y.toFixed(3)} => ${result}`;
+        if (!this.touchEventLogged) {
+          this.touchEventLogged = true;
+          appendStageLog(`touch down id=${touch.id} x=${touch.x} y=${touch.y} px=${pxWidth}x${pxHeight} area=${this.touchWidth}x${this.touchHeight} n=${x.toFixed(3)},${y.toFixed(3)} => ${result}`);
+        }
+      } else if (action === 2) {
+        this.touchStatus = `touch up id=${touch.id} => ${result}`;
+      } else if (action === 3) {
+        this.touchStatus = `touch cancel id=${touch.id} => ${result}`;
       }
     }
   }
@@ -347,7 +379,7 @@ struct Index {
 
   build() {
     Column() {
-      Text('WPR -> HarmonyOS')
+      Text(`WPR -> HarmonyOS v${APP_VERSION}`)
         .fontSize(20)
         .fontWeight(FontWeight.Bold)
         .margin({ top: 16, bottom: 8 })
@@ -460,22 +492,39 @@ struct Index {
       .padding(8)
       .margin({ bottom: 8 })
 
-      XComponent({ type: XComponentType.SURFACE, controller: this.controller })
-        .width('100%')
-        .layoutWeight(1)
-        .backgroundColor('#000000')
-        .onAreaChange((oldValue: Area, newValue: Area) => {
-          const w: number = Number(newValue.width);
-          const h: number = Number(newValue.height);
-          if (w > 0 && h > 0 && (w !== this.touchWidth || h !== this.touchHeight)) {
-            this.touchWidth = w;
-            this.touchHeight = h;
-            appendStageLog(`xcomponent area ${w}x${h}`);
-          }
-        })
-        .onTouch((event: TouchEvent) => {
-          this.handleTouch(event);
-        })
+      Text(this.touchStatus)
+        .fontSize(10)
+        .fontFamily('monospace')
+        .textAlign(TextAlign.Start)
+        .width('92%')
+        .maxLines(2)
+        .height(30)
+
+      Stack() {
+        XComponent({ type: XComponentType.SURFACE, controller: this.controller })
+          .width('100%')
+          .height('100%')
+          .backgroundColor('#000000')
+        Column()
+          .width('100%')
+          .height('100%')
+          .backgroundColor('#00000000')
+          .hitTestBehavior(HitTestMode.Block)
+          .onTouch((event: TouchEvent) => {
+            this.handleTouch(event);
+          })
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .onAreaChange((oldValue: Area, newValue: Area) => {
+        const w: number = Number(newValue.width);
+        const h: number = Number(newValue.height);
+        if (w > 0 && h > 0 && (w !== this.touchWidth || h !== this.touchHeight)) {
+          this.touchWidth = w;
+          this.touchHeight = h;
+          appendStageLog(`stack area ${w}x${h}`);
+        }
+      })
     }
     .width('100%')
     .height('100%')
