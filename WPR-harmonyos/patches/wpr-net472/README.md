@@ -77,7 +77,7 @@ are still needed before a real XAP can run.
 
 ## HAP
 
-`dist/WPRInterp-unsigned.hap` (v0.0.4) includes the v0.0.2 WPR.Core probe plus the
+`dist/WPRInterp-unsigned.hap` (v0.0.5) includes the v0.0.2 WPR.Core probe plus the
 first native FNA/SDL2 render path.
 
 - WPR.Core probe: rawfiles `WPR.dll` and `System.dll`, button **Load WPR core**;
@@ -101,6 +101,9 @@ first native FNA/SDL2 render path.
     game writes `fna_managed.log` (all under `filesDir`). **Show FNA log**
     displays their tails. `runFna` also sets the SDL hints through `SDL_SetHint`
     in addition to the environment variables.
+  - v0.0.5 reserves fixed heights for the stage/status text so the
+    XComponent/SDL NativeWindow surface does not resize while status text
+    changes, and shows the managed log first in **Show FNA log**.
   - Known limitation: the SDL2 OHOS NativeWindow event pump has no touch/keyboard
     input yet; XAP/product-folder bootstrap and `ApplicationLaunch.Start`
     integration are still pending.

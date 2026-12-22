@@ -210,7 +210,7 @@ struct Index {
           const stage = readLogTail('fna_stage.log', 1500);
           const nativeLog = readLogTail('fna_native.log', 2000);
           const managed = readLogTail('fna_managed.log', 2500);
-          this.report = `--- stage ---\n${stage}\n--- native ---\n${nativeLog}\n--- managed ---\n${managed}`;
+          this.report = `--- managed ---\n${managed}\n--- native ---\n${nativeLog}\n--- stage ---\n${stage}`;
         })
 
       Text(this.stageStatus)
@@ -219,6 +219,7 @@ struct Index {
         .textAlign(TextAlign.Start)
         .width('92%')
         .maxLines(2)
+        .height(44)
         .margin({ bottom: 2 })
 
       Text(this.fnaStatus)
@@ -227,6 +228,7 @@ struct Index {
         .textAlign(TextAlign.Start)
         .width('92%')
         .maxLines(6)
+        .height(90)
         .margin({ bottom: 6 })
 
       Scroll() {
