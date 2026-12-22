@@ -20,6 +20,8 @@
 #include <string>
 #include <cstdlib>
 #include <unistd.h>
+#include <mutex>
+#include <thread>
 
 namespace {
 
@@ -57,6 +59,9 @@ typedef void* (*MonoRuntimeInvokeFn)(void*, void*, void**, void**);
 typedef void* (*MonoObjectUnboxFn)(void*);
 typedef void (*MonoSetAotModeFn)(int);
 typedef void (*MonoSetAssembliesPathFn)(const char*);
+typedef void* (*MonoObjectToStringFn)(void*, void**);
+typedef char* (*MonoStringToUtf8Fn)(void*);
+typedef void (*MonoFreeFn)(void*);
 }
 
 std::string gStatus = "not probed";
@@ -69,6 +74,17 @@ static MonoClassFromNameFn g_class_from_name = nullptr;
 static MonoClassGetMethodFromNameFn g_get_method = nullptr;
 static MonoRuntimeInvokeFn g_runtime_invoke = nullptr;
 static MonoObjectUnboxFn g_unbox = nullptr;
+static MonoSetAssembliesPathFn g_set_assemblies_path = nullptr;
+static MonoObjectToStringFn g_object_to_string = nullptr;
+static MonoStringToUtf8Fn g_string_to_utf8 = nullptr;
+static MonoFreeFn g_mono_free = nullptr;
+
+static std::mutex g_monoInitMutex;
+static std::string g_assemblyPaths;
+
+static std::mutex g_fnaStateMutex;
+static bool g_fnaRunning = false;
+static std::string g_fnaStatus = "FNA not started";
 
 static std::string dirOf(const char* path) {
     std::string p = path ? path : "";
@@ -102,7 +118,25 @@ napi_value ProbeRuntime(napi_env env, napi_callback_info info) {
 }
 
 static bool ensureMonoInitialized(const char* assemblyPath, std::string& error) {
+    std::lock_guard<std::mutex> initLock(g_monoInitMutex);
+
+    std::string dir = dirOf(assemblyPath);
+    std::string baseDir = dir;
+    const std::string fnaSuffix = "/fna";
+    if (dir.size() > fnaSuffix.size() &&
+        dir.compare(dir.size() - fnaSuffix.size(), fnaSuffix.size(), fnaSuffix) == 0) {
+        baseDir = dir.substr(0, dir.size() - fnaSuffix.size());
+    }
+    std::string fnaDir = baseDir + "/fna";
+    std::string assemblyPaths = baseDir + ":" + baseDir + "/Facades:" +
+                               fnaDir + ":" + fnaDir + "/Facades";
+
     if (g_mono_domain) {
+        if (g_set_assemblies_path && g_assemblyPaths != assemblyPaths) {
+            g_set_assemblies_path(assemblyPaths.c_str());
+            g_assemblyPaths = assemblyPaths;
+        }
+        setenv("MONO_PATH", assemblyPaths.c_str(), 1);
         return true;
     }
 
@@ -121,6 +155,9 @@ static bool ensureMonoInitialized(const char* assemblyPath, std::string& error) 
     auto unbox = reinterpret_cast<MonoObjectUnboxFn>(dlsym(handle, "mono_object_unbox"));
     auto set_aot_mode = reinterpret_cast<MonoSetAotModeFn>(dlsym(handle, "mono_jit_set_aot_mode"));
     auto set_assemblies_path = reinterpret_cast<MonoSetAssembliesPathFn>(dlsym(handle, "mono_set_assemblies_path"));
+    auto object_to_string = reinterpret_cast<MonoObjectToStringFn>(dlsym(handle, "mono_object_to_string"));
+    auto string_to_utf8 = reinterpret_cast<MonoStringToUtf8Fn>(dlsym(handle, "mono_string_to_utf8"));
+    auto mono_free = reinterpret_cast<MonoFreeFn>(dlsym(handle, "mono_free"));
 
     if (!init_version || !assembly_open || !get_image || !class_from_name ||
         !get_method || !runtime_invoke || !unbox || !set_aot_mode || !set_assemblies_path) {
@@ -129,7 +166,6 @@ static bool ensureMonoInitialized(const char* assemblyPath, std::string& error) 
         return false;
     }
 
-    std::string dir = dirOf(assemblyPath);
     std::string aotDir;
     Dl_info dli;
     if (dladdr(reinterpret_cast<void*>(&ProbeRuntime), &dli) != 0 && dli.dli_fname) {
@@ -146,8 +182,8 @@ static bool ensureMonoInitialized(const char* assemblyPath, std::string& error) 
         return false;
     }
 
-    set_assemblies_path(dir.c_str());
-    setenv("MONO_PATH", dir.c_str(), 1);
+    set_assemblies_path(assemblyPaths.c_str());
+    setenv("MONO_PATH", assemblyPaths.c_str(), 1);
     setenv("MONO_AOT_PATH", aotDir.c_str(), 1);
     // MONO_AOT_MODE_INTERP: full AOT + interpreter, trampolines come from mscorlib AOT image.
     set_aot_mode(5);
@@ -166,7 +202,22 @@ static bool ensureMonoInitialized(const char* assemblyPath, std::string& error) 
     g_get_method = get_method;
     g_runtime_invoke = runtime_invoke;
     g_unbox = unbox;
+    g_set_assemblies_path = set_assemblies_path;
+    g_object_to_string = object_to_string;
+    g_string_to_utf8 = string_to_utf8;
+    g_mono_free = mono_free;
+    g_assemblyPaths = assemblyPaths;
     return true;
+}
+
+static void setFnaStatus(const std::string& status) {
+    std::lock_guard<std::mutex> lock(g_fnaStateMutex);
+    g_fnaStatus = status;
+}
+
+static void clearFnaRunning() {
+    std::lock_guard<std::mutex> lock(g_fnaStateMutex);
+    g_fnaRunning = false;
 }
 
 static std::string invokeStaticInt(const char* assemblyPath,
@@ -229,11 +280,122 @@ napi_value RunWprProbe(napi_env env, napi_callback_info info) {
     return toNapiString(env, result);
 }
 
+napi_value RunFna(napi_env env, napi_callback_info info) {
+    size_t argc = 4;
+    napi_value argv[4];
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    if (argc < 4) {
+        return toNapiString(env, "usage: runFna(surfaceId, width, height, assemblyPath)");
+    }
+
+    char surfaceId[64] = {0};
+    char path[1024] = {0};
+    size_t len = 0;
+    int32_t width = 0;
+    int32_t height = 0;
+    if (napi_get_value_string_utf8(env, argv[0], surfaceId, sizeof(surfaceId), &len) != napi_ok ||
+        napi_get_value_int32(env, argv[1], &width) != napi_ok ||
+        napi_get_value_int32(env, argv[2], &height) != napi_ok ||
+        napi_get_value_string_utf8(env, argv[3], path, sizeof(path), &len) != napi_ok) {
+        return toNapiString(env, "runFna argument error");
+    }
+    if (surfaceId[0] == '\0' || width <= 0 || height <= 0 || path[0] == '\0') {
+        return toNapiString(env, "runFna invalid surface or path");
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(g_fnaStateMutex);
+        if (g_fnaRunning) {
+            return toNapiString(env, "FNA already running");
+        }
+        g_fnaRunning = true;
+        g_fnaStatus = "FNA starting";
+    }
+
+    setenv("FNA_PROBE_WIDTH", std::to_string(width).c_str(), 1);
+    setenv("FNA_PROBE_HEIGHT", std::to_string(height).c_str(), 1);
+    setenv("SDL_VIDEODRIVER", "nativewindow", 1);
+    setenv("SDL_NATIVEWINDOW_SURFACE_ID", surfaceId, 1);
+    setenv("SDL_NATIVEWINDOW_WIDTH", std::to_string(width).c_str(), 1);
+    setenv("SDL_NATIVEWINDOW_HEIGHT", std::to_string(height).c_str(), 1);
+    setenv("FNA3D_FORCE_DRIVER", "OpenGL", 1);
+    setenv("FNA3D_OPENGL_FORCE_ES3", "1", 1);
+    setenv("SDL_OPENGL_ES_DRIVER", "1", 1);
+
+    std::string assemblyPath(path);
+    std::thread([assemblyPath]() {
+        std::string error;
+        setFnaStatus("FNA initializing Mono");
+        if (!ensureMonoInitialized(assemblyPath.c_str(), error)) {
+            setFnaStatus("FNA init failed: " + error);
+            clearFnaRunning();
+            return;
+        }
+
+        void* assembly = g_assembly_open(assemblyPath.c_str(), nullptr);
+        if (!assembly) {
+            setFnaStatus("FNA mono_assembly_open failed");
+            clearFnaRunning();
+            return;
+        }
+
+        void* image = g_get_image(assembly);
+        void* klass = g_class_from_name(image, "FnaProbe", "Program");
+        void* method = klass ? g_get_method(klass, "Run", 0) : nullptr;
+        if (!method) {
+            setFnaStatus("FnaProbe.Program.Run() not found");
+            clearFnaRunning();
+            return;
+        }
+
+        setFnaStatus("FNA running");
+        void* exc = nullptr;
+        void* result = g_runtime_invoke(method, nullptr, nullptr, &exc);
+        if (exc) {
+            std::string msg = "FNA managed exception";
+            if (g_object_to_string && g_string_to_utf8) {
+                void* conversionExc = nullptr;
+                void* str = g_object_to_string(exc, &conversionExc);
+                if (str) {
+                    char* utf8 = g_string_to_utf8(str);
+                    if (utf8) {
+                        msg += ": ";
+                        msg += utf8;
+                        if (g_mono_free) {
+                            g_mono_free(utf8);
+                        }
+                    }
+                }
+            }
+            if (msg.size() > 4000) {
+                msg.resize(4000);
+            }
+            setFnaStatus(msg);
+        } else if (!result) {
+            setFnaStatus("FNA Run returned null");
+        } else {
+            int value = *static_cast<int*>(g_unbox(result));
+            setFnaStatus("FNA game exited, result=" + std::to_string(value));
+        }
+        clearFnaRunning();
+    }).detach();
+
+    return toNapiString(env, "FNA starting");
+}
+
+napi_value GetFnaStatus(napi_env env, napi_callback_info info) {
+    (void)info;
+    std::lock_guard<std::mutex> lock(g_fnaStateMutex);
+    return toNapiString(env, g_fnaStatus);
+}
+
 napi_value Init(napi_env env, napi_value exports) {
     napi_property_descriptor desc[] = {
         {"probeRuntime", nullptr, ProbeRuntime, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"runIlProbe", nullptr, RunIlProbe, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"runWprProbe", nullptr, RunWprProbe, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"runFna", nullptr, RunFna, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"getFnaStatus", nullptr, GetFnaStatus, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
     return exports;

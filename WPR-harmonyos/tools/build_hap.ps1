@@ -32,6 +32,10 @@ try {
     $map = @{
       'libs/arm64-v8a/libmonointerp.so' = 'hap\entry\libs\arm64-v8a\libmonointerp.so'
       'libs/arm64-v8a/mscorlib.dll.so' = 'hap\entry\libs\arm64-v8a\mscorlib.dll.so'
+      'libs/arm64-v8a/libSDL2.so' = 'hap\entry\libs\arm64-v8a\libSDL2.so'
+      'libs/arm64-v8a/libFNA3D.so' = 'hap\entry\libs\arm64-v8a\libFNA3D.so'
+      'libs/arm64-v8a/libFAudio.so' = 'hap\entry\libs\arm64-v8a\libFAudio.so'
+      'libs/arm64-v8a/libtheorafile.so' = 'hap\entry\libs\arm64-v8a\libtheorafile.so'
     }
     foreach ($rel in $map.Keys) {
       $src = Join-Path $root $map[$rel]

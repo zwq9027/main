@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <AssemblyName>FnaProbe</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="FNA">
+      <HintPath>../../../WPR/ThirdParty/fna/bin/Debug/netstandard2.0/FNA.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>

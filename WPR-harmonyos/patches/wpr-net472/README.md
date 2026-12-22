@@ -71,11 +71,31 @@ the call. The probe uses `System.Text.RegularExpressions` via
 `mscorlib`, `System`, and `WPR`.
 
 This validates the managed WPR Core assembly, not the full graphics/game path:
-FNA's native backends (SDL2/FNA3D/FAudio) and the HarmonyOS platform glue are
-still needed before `ApplicationLaunch.Start` can run a XAP.
+the FNA native backends are now built and smoke-tested in the HAP; the HarmonyOS
+platform glue, input, XAP bootstrap and `ApplicationLaunch.Start` integration
+are still needed before a real XAP can run.
 
 ## HAP
 
-`dist/WPRInterp-unsigned.hap` (v0.0.2) adds the rawfiles `WPR.dll` and `System.dll`
-and a **Load WPR core** button. The app runs the same `WPR.WprHarmonyProbe.Run()`
-entry on the device and reports the anonymous executable mapping count.
+`dist/WPRInterp-unsigned.hap` (v0.0.3) includes the v0.0.2 WPR.Core probe plus the
+first native FNA/SDL2 render path.
+
+- WPR.Core probe: rawfiles `WPR.dll` and `System.dll`, button **Load WPR core**;
+  it runs `WPR.WprHarmonyProbe.Run()` and reports the anonymous executable mapping
+  count.
+- FNA render smoke test:
+  - SDL2 2.32.10 with the OHOS NativeWindow EGL/GLES2 + OHAudio patches from
+    `OpenHarmonyPCDeveloper/build_in_harmonyos` (`archives/s/sdl2/2.32.10`).
+  - FNA3D 0.22.09, FAudio 0.22.09 (SDL2 audio backend), Theorafile; built with the
+    DevEco OHOS NDK.
+  - Rawfile `fna_runtime.zip` contains the Mono 6.12 4.5 class library + Facades,
+    `FNA.dll`, and `FnaProbe.dll`; it is extracted to `filesDir/fna`.
+  - Button **Start FNA (SDL2)**: an XComponent of type SURFACE provides a
+    surfaceId; `runFna(surfaceId, width, height, assemblyPath)` sets
+    `SDL_VIDEODRIVER=nativewindow` plus the `SDL_NATIVEWINDOW_*` hints, forces
+    FNA3D OpenGL/ES3, and runs `FnaProbe.Program.Run()` on a detached native
+    thread. The status line is polled once per second.
+  - `FnaProbe` clears the screen with a cycling color for about 20 seconds.
+  - Known limitation: the SDL2 OHOS NativeWindow event pump has no touch/keyboard
+    input yet; XAP/product-folder bootstrap and `ApplicationLaunch.Start`
+    integration are still pending.
