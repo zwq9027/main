@@ -77,7 +77,7 @@ are still needed before a real XAP can run.
 
 ## HAP
 
-`dist/WPRInterp-unsigned.hap` (v0.0.12) includes the v0.0.2 WPR.Core probe plus the
+`dist/WPRInterp-unsigned.hap` (v0.0.14) includes the v0.0.2 WPR.Core probe plus the
 first native FNA/SDL2 render path.
 
 - WPR.Core probe: rawfiles `WPR.dll` and `System.dll`, button **Load WPR core**;
@@ -139,6 +139,11 @@ first native FNA/SDL2 render path.
     `Update first total={...:F3}` log formatted a `double`, which goes through
     `System.Number.DoubleToNumber`/`FormatDouble` -> `Interop.Sys` ->
     `System.Native`. The log now emits integer milliseconds instead.
+  - v0.0.14: the runtime zip contained a stale `FnaProbe.dll`
+    (`build_fna_runtime_zip.sh` copied whatever was previously built), and
+    `Index.ets` skipped extraction when `.ready` existed. The zip script now
+    rebuilds `FnaProbe`, and the marker stores a runtime revision
+    (`FNA_RUNTIME_REV`) so the app re-extracts the zip after each HAP update.
   - Known limitation: the SDL2 OHOS NativeWindow event pump has no touch/keyboard
     input yet. The minimal runtime also lacks `libmono-native`/`System.Native`,
     so managed `System.IO.File` APIs throw; the FNA probe avoids them, but the

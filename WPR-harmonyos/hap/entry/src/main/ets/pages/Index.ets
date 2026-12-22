@@ -3,6 +3,7 @@ import fs from '@ohos.file.fs';
 import zlib from '@ohos.zlib';
 
 const FNA_RUNTIME_ZIP = 'fna_runtime.zip';
+const FNA_RUNTIME_REV = '0.0.14';
 const FNA_DIR_NAME = 'fna';
 
 function stageRawFile(name: string, destName?: string): string {
@@ -57,17 +58,15 @@ async function stageFnaRuntime(): Promise<string> {
   const fnaDir = `${ctx.filesDir}/${FNA_DIR_NAME}`;
   const marker = `${fnaDir}/.ready`;
 
-  let ready = false;
+  let readyRev = '';
   try {
-    const markerFile = fs.openSync(marker, fs.OpenMode.READ_ONLY);
-    fs.closeSync(markerFile);
-    ready = true;
+    readyRev = fs.readTextSync(marker);
   } catch (e) {
-    ready = false;
+    readyRev = '';
   }
 
-  if (!ready) {
-    appendStageLog(`zip extract start (ready=${ready})`);
+  if (readyRev !== FNA_RUNTIME_REV) {
+    appendStageLog(`zip extract start (rev=${readyRev} -> ${FNA_RUNTIME_REV})`);
     const zipPath = stageRawFile(FNA_RUNTIME_ZIP);
     try {
       fs.mkdirSync(fnaDir);
@@ -77,10 +76,10 @@ async function stageFnaRuntime(): Promise<string> {
     await zlib.decompressFile(zipPath, fnaDir);
     appendStageLog('zip extract done');
     const markerFile = fs.openSync(marker, fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
-    fs.writeSync(markerFile.fd, 'ready');
+    fs.writeSync(markerFile.fd, FNA_RUNTIME_REV);
     fs.closeSync(markerFile);
   } else {
-    appendStageLog('runtime already extracted');
+    appendStageLog(`runtime already extracted (rev=${readyRev})`);
   }
 
   appendStageLog('stageFnaRuntime end');
