@@ -62,6 +62,7 @@ typedef void (*MonoSetAssembliesPathFn)(const char*);
 typedef void* (*MonoObjectToStringFn)(void*, void**);
 typedef char* (*MonoStringToUtf8Fn)(void*);
 typedef void (*MonoFreeFn)(void*);
+typedef int (*SDLSetHintFn)(const char*, const char*);
 }
 
 std::string gStatus = "not probed";
@@ -86,6 +87,11 @@ static std::mutex g_fnaStateMutex;
 static bool g_fnaRunning = false;
 static std::string g_fnaStatus = "FNA not started";
 
+static std::mutex g_logMutex;
+static std::string g_logPath;
+static void* g_sdl_handle = nullptr;
+static SDLSetHintFn g_sdl_set_hint = nullptr;
+
 static std::string dirOf(const char* path) {
     std::string p = path ? path : "";
     auto pos = p.find_last_of("/\\");
@@ -96,6 +102,18 @@ napi_value toNapiString(napi_env env, const std::string& s) {
     napi_value out;
     napi_create_string_utf8(env, s.c_str(), s.size(), &out);
     return out;
+}
+
+static void appendNativeLog(const std::string& line) {
+    if (g_logPath.empty()) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(g_logMutex);
+    std::ofstream f(g_logPath, std::ios::app);
+    if (f) {
+        f << line << "\n";
+        f.flush();
+    }
 }
 
 napi_value ProbeRuntime(napi_env env, napi_callback_info info) {
@@ -211,8 +229,11 @@ static bool ensureMonoInitialized(const char* assemblyPath, std::string& error) 
 }
 
 static void setFnaStatus(const std::string& status) {
-    std::lock_guard<std::mutex> lock(g_fnaStateMutex);
-    g_fnaStatus = status;
+    {
+        std::lock_guard<std::mutex> lock(g_fnaStateMutex);
+        g_fnaStatus = status;
+    }
+    appendNativeLog("[status] " + status);
 }
 
 static void clearFnaRunning() {
@@ -303,6 +324,19 @@ napi_value RunFna(napi_env env, napi_callback_info info) {
         return toNapiString(env, "runFna invalid surface or path");
     }
 
+    std::string assemblyDir = dirOf(path);
+    std::string baseDir = assemblyDir;
+    const std::string fnaSuffix = "/fna";
+    if (assemblyDir.size() > fnaSuffix.size() &&
+        assemblyDir.compare(assemblyDir.size() - fnaSuffix.size(), fnaSuffix.size(), fnaSuffix) == 0) {
+        baseDir = assemblyDir.substr(0, assemblyDir.size() - fnaSuffix.size());
+    }
+    g_logPath = baseDir + "/fna_native.log";
+    std::string managedLogPath = baseDir + "/fna_managed.log";
+    appendNativeLog("runFna called");
+    appendNativeLog("surface=" + std::string(surfaceId) + " size=" + std::to_string(width) + "x" + std::to_string(height));
+    appendNativeLog("assembly=" + std::string(path));
+
     {
         std::lock_guard<std::mutex> lock(g_fnaStateMutex);
         if (g_fnaRunning) {
@@ -311,8 +345,10 @@ napi_value RunFna(napi_env env, napi_callback_info info) {
         g_fnaRunning = true;
         g_fnaStatus = "FNA starting";
     }
+    appendNativeLog("[status] FNA starting");
 
     setenv("FNA_PROBE_WIDTH", std::to_string(width).c_str(), 1);
+    setenv("FNA_PROBE_LOG", managedLogPath.c_str(), 1);
     setenv("FNA_PROBE_HEIGHT", std::to_string(height).c_str(), 1);
     setenv("SDL_VIDEODRIVER", "nativewindow", 1);
     setenv("SDL_NATIVEWINDOW_SURFACE_ID", surfaceId, 1);
@@ -322,15 +358,38 @@ napi_value RunFna(napi_env env, napi_callback_info info) {
     setenv("FNA3D_OPENGL_FORCE_ES3", "1", 1);
     setenv("SDL_OPENGL_ES_DRIVER", "1", 1);
 
+    // Prefer the SDL hint API over environment-only hints. The FNA managed
+    // layer and FNA3D read these through SDL_GetHint/SDL_GetHintBoolean.
+    void* sdl = dlopen("libSDL2.so", RTLD_NOW | RTLD_LOCAL);
+    if (sdl) {
+        g_sdl_handle = sdl;
+        g_sdl_set_hint = reinterpret_cast<SDLSetHintFn>(dlsym(sdl, "SDL_SetHint"));
+        if (g_sdl_set_hint) {
+            g_sdl_set_hint("SDL_NATIVEWINDOW_SURFACE_ID", surfaceId);
+            g_sdl_set_hint("SDL_NATIVEWINDOW_WIDTH", std::to_string(width).c_str());
+            g_sdl_set_hint("SDL_NATIVEWINDOW_HEIGHT", std::to_string(height).c_str());
+            g_sdl_set_hint("FNA3D_FORCE_DRIVER", "OpenGL");
+            g_sdl_set_hint("FNA3D_OPENGL_FORCE_ES3", "1");
+            g_sdl_set_hint("SDL_OPENGL_ES_DRIVER", "1");
+            appendNativeLog("SDL_SetHint applied");
+        } else {
+            appendNativeLog("SDL_SetHint symbol missing");
+        }
+    } else {
+        appendNativeLog(std::string("dlopen libSDL2.so failed: ") + dlerror());
+    }
+
     std::string assemblyPath(path);
     std::thread([assemblyPath]() {
         std::string error;
+        appendNativeLog("FNA thread start");
         setFnaStatus("FNA initializing Mono");
         if (!ensureMonoInitialized(assemblyPath.c_str(), error)) {
             setFnaStatus("FNA init failed: " + error);
             clearFnaRunning();
             return;
         }
+        appendNativeLog("Mono initialized");
 
         void* assembly = g_assembly_open(assemblyPath.c_str(), nullptr);
         if (!assembly) {
@@ -338,6 +397,7 @@ napi_value RunFna(napi_env env, napi_callback_info info) {
             clearFnaRunning();
             return;
         }
+        appendNativeLog("assembly opened");
 
         void* image = g_get_image(assembly);
         void* klass = g_class_from_name(image, "FnaProbe", "Program");
@@ -347,8 +407,9 @@ napi_value RunFna(napi_env env, napi_callback_info info) {
             clearFnaRunning();
             return;
         }
-
+        appendNativeLog("FnaProbe.Program.Run found, invoking");
         setFnaStatus("FNA running");
+
         void* exc = nullptr;
         void* result = g_runtime_invoke(method, nullptr, nullptr, &exc);
         if (exc) {

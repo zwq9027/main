@@ -1,18 +1,52 @@
 using System;
+using System.IO;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 
 namespace FnaProbe
 {
+    internal static class ProbeLog
+    {
+        private static readonly string? LogPath = Environment.GetEnvironmentVariable("FNA_PROBE_LOG");
+
+        public static void Write(string message)
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(LogPath))
+                {
+                    File.AppendAllText(LogPath, $"{DateTime.Now:HH:mm:ss.fff} {message}\n");
+                }
+            }
+            catch
+            {
+                // Diagnostics must never take down the game.
+            }
+        }
+    }
+
     public static class Program
     {
         public static int Run()
         {
-            using (var game = new ProbeGame())
+            ProbeLog.Write("Program.Run begin");
+            try
             {
-                game.Run();
+                ProbeLog.Write("before new ProbeGame");
+                using (var game = new ProbeGame())
+                {
+                    ProbeLog.Write("after new ProbeGame");
+                    game.Run();
+                    ProbeLog.Write("game.Run returned");
+                }
+                ProbeLog.Write("Program.Run end");
+                return 0;
             }
-            return 0;
+            catch (Exception ex)
+            {
+                ProbeLog.Write("Program.Run exception: " + ex);
+                throw;
+            }
         }
 
         // Pure managed probe: loads FNA.dll and its netstandard facade without
@@ -27,10 +61,17 @@ namespace FnaProbe
     public sealed class ProbeGame : Game
     {
         private readonly GraphicsDeviceManager _graphics;
+        private bool _firstUpdate = true;
+        private bool _firstDraw = true;
+        private bool _exitRequested;
 
         public ProbeGame()
         {
+            ProbeLog.Write("ProbeGame ctor begin");
+            ProbeLog.Write("before new GraphicsDeviceManager");
             _graphics = new GraphicsDeviceManager(this);
+            ProbeLog.Write("after new GraphicsDeviceManager");
+
             _graphics.PreferredBackBufferWidth = 800;
             _graphics.PreferredBackBufferHeight = 480;
 
@@ -49,12 +90,41 @@ namespace FnaProbe
             }
 
             IsMouseVisible = true;
+            ProbeLog.Write($"ProbeGame ctor end backbuffer={_graphics.PreferredBackBufferWidth}x{_graphics.PreferredBackBufferHeight}");
+        }
+
+        protected override void Initialize()
+        {
+            ProbeLog.Write("Initialize begin");
+            base.Initialize();
+            ProbeLog.Write("Initialize end");
+        }
+
+        protected override void LoadContent()
+        {
+            ProbeLog.Write("LoadContent begin");
+            base.LoadContent();
+            ProbeLog.Write("LoadContent end");
+        }
+
+        protected override void UnloadContent()
+        {
+            ProbeLog.Write("UnloadContent begin");
+            base.UnloadContent();
+            ProbeLog.Write("UnloadContent end");
         }
 
         protected override void Update(GameTime gameTime)
         {
-            if (gameTime.TotalGameTime.TotalSeconds >= 20.0)
+            if (_firstUpdate)
             {
+                _firstUpdate = false;
+                ProbeLog.Write($"Update first total={gameTime.TotalGameTime.TotalSeconds:F3}");
+            }
+            if (!_exitRequested && gameTime.TotalGameTime.TotalSeconds >= 20.0)
+            {
+                _exitRequested = true;
+                ProbeLog.Write("Update Exit requested");
                 Exit();
             }
             base.Update(gameTime);
@@ -62,12 +132,24 @@ namespace FnaProbe
 
         protected override void Draw(GameTime gameTime)
         {
+            if (_firstDraw)
+            {
+                _firstDraw = false;
+                ProbeLog.Write("Draw first");
+            }
             float t = (float)gameTime.TotalGameTime.TotalSeconds;
             byte r = (byte)(127 + 127 * Math.Sin(t));
             byte g = (byte)(127 + 127 * Math.Sin(t + 2.0943951));
             byte b = (byte)(127 + 127 * Math.Sin(t + 4.1887902));
             GraphicsDevice.Clear(new Color(r, g, b));
             base.Draw(gameTime);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            ProbeLog.Write($"Dispose begin disposing={disposing}");
+            base.Dispose(disposing);
+            ProbeLog.Write("Dispose end");
         }
     }
 }

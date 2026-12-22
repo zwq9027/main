@@ -16,6 +16,28 @@ function stageRawFile(name: string, destName?: string): string {
   return path;
 }
 
+function appendStageLog(message: string): void {
+  try {
+    const ctx = getContext();
+    const path = `${ctx.filesDir}/fna_stage.log`;
+    const file = fs.openSync(path, fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.APPEND);
+    fs.writeSync(file.fd, `${message}\n`);
+    fs.closeSync(file);
+  } catch (e) {
+    // Diagnostics only.
+  }
+}
+
+function readLogTail(name: string, maxChars: number): string {
+  try {
+    const ctx = getContext();
+    const text = fs.readTextSync(`${ctx.filesDir}/${name}`);
+    return text.length > maxChars ? text.substring(text.length - maxChars) : text;
+  } catch (e) {
+    return '(missing)';
+  }
+}
+
 function stageProbeAssembly(): string {
   stageRawFile('mscorlib.dll');
   stageRawFile('probe.dll');
@@ -30,6 +52,7 @@ function stageWprAssembly(): string {
 }
 
 async function stageFnaRuntime(): Promise<string> {
+  appendStageLog('stageFnaRuntime start');
   const ctx = getContext();
   const fnaDir = `${ctx.filesDir}/${FNA_DIR_NAME}`;
   const marker = `${fnaDir}/.ready`;
@@ -44,6 +67,7 @@ async function stageFnaRuntime(): Promise<string> {
   }
 
   if (!ready) {
+    appendStageLog(`zip extract start (ready=${ready})`);
     const zipPath = stageRawFile(FNA_RUNTIME_ZIP);
     try {
       fs.mkdirSync(fnaDir);
@@ -51,11 +75,15 @@ async function stageFnaRuntime(): Promise<string> {
       // Directory already exists.
     }
     await zlib.decompressFile(zipPath, fnaDir);
+    appendStageLog('zip extract done');
     const markerFile = fs.openSync(marker, fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
     fs.writeSync(markerFile.fd, 'ready');
     fs.closeSync(markerFile);
+  } else {
+    appendStageLog('runtime already extracted');
   }
 
+  appendStageLog('stageFnaRuntime end');
   return `${fnaDir}/FnaProbe.dll`;
 }
 
@@ -107,11 +135,14 @@ struct Index {
   }
 
   private async startFna(): Promise<void> {
+    appendStageLog(`=== startFna ${new Date().toISOString()} ===`);
     if (this.controller.surfaceId === '' || this.controller.surfaceWidth <= 0 || this.controller.surfaceHeight <= 0) {
       this.stageStatus = 'FNA surface not ready yet';
+      appendStageLog('surface not ready');
       return;
     }
 
+    appendStageLog(`surface=${this.controller.surfaceId} size=${this.controller.surfaceWidth}x${this.controller.surfaceHeight}`);
     this.stageStatus = 'FNA staging runtime (zip extract)...';
     try {
       const assembly = await stageFnaRuntime();
@@ -122,8 +153,10 @@ struct Index {
         this.controller.surfaceHeight,
         assembly
       );
+      appendStageLog(`runFna returned: ${this.report}`);
     } catch (err) {
       this.stageStatus = `FNA staging failed: ${JSON.stringify(err)}`;
+      appendStageLog(`stage failed: ${JSON.stringify(err)}`);
     }
   }
 
@@ -165,9 +198,19 @@ struct Index {
 
       Button('Start FNA (SDL2)')
         .width('80%')
-        .margin({ bottom: 12 })
+        .margin({ bottom: 10 })
         .onClick(() => {
           this.startFna();
+        })
+
+      Button('Show FNA log')
+        .width('80%')
+        .margin({ bottom: 12 })
+        .onClick(() => {
+          const stage = readLogTail('fna_stage.log', 1500);
+          const nativeLog = readLogTail('fna_native.log', 2000);
+          const managed = readLogTail('fna_managed.log', 2500);
+          this.report = `--- stage ---\n${stage}\n--- native ---\n${nativeLog}\n--- managed ---\n${managed}`;
         })
 
       Text(this.stageStatus)
@@ -193,7 +236,7 @@ struct Index {
           .textAlign(TextAlign.Start)
           .width('100%')
       }
-      .height(80)
+      .height(120)
       .width('92%')
       .backgroundColor('#1F1F1F')
       .padding(8)
