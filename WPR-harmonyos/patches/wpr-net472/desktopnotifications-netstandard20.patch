@@ -1,0 +1,85 @@
+diff --git a/DesktopNotifications.Apple/DesktopNotifications.Apple.csproj b/DesktopNotifications.Apple/DesktopNotifications.Apple.csproj
+index da0fbc7..8439f48 100644
+--- a/DesktopNotifications.Apple/DesktopNotifications.Apple.csproj
++++ b/DesktopNotifications.Apple/DesktopNotifications.Apple.csproj
+@@ -1,11 +1,11 @@
+-﻿<Project Sdk="Microsoft.NET.Sdk">
++<Project Sdk="Microsoft.NET.Sdk">
+ 
+ 	<!--Note: Dotnet currently does not allow to build on non-windows platforms when a windows TFM is specified-->
+ 	<PropertyGroup Condition=" '$(OS)' != 'Windows_NT' ">
+-		<TargetFrameworks>netstandard2.0;net5.0;net6.0-android</TargetFrameworks>
++		<TargetFrameworks>netstandard2.0</TargetFrameworks>
+ 	</PropertyGroup>
+ 	<PropertyGroup Condition=" '$(OS)' == 'Windows_NT' ">
+-		<TargetFrameworks>netstandard2.0;net5.0-windows10.0.17763.0;net6.0-android</TargetFrameworks>
++		<TargetFrameworks>netstandard2.0</TargetFrameworks>
+ 	</PropertyGroup>
+ 
+ 	<PropertyGroup>
+diff --git a/DesktopNotifications.FreeDesktop/DesktopNotifications.FreeDesktop.csproj b/DesktopNotifications.FreeDesktop/DesktopNotifications.FreeDesktop.csproj
+index dc561a3..083ae68 100644
+--- a/DesktopNotifications.FreeDesktop/DesktopNotifications.FreeDesktop.csproj
++++ b/DesktopNotifications.FreeDesktop/DesktopNotifications.FreeDesktop.csproj
+@@ -1,11 +1,11 @@
+-﻿<Project Sdk="Microsoft.NET.Sdk">
++<Project Sdk="Microsoft.NET.Sdk">
+ 
+ 	<!--Note: Dotnet currently does not allow to build on non-windows platforms when a windows TFM is specified-->
+ 	<PropertyGroup Condition=" '$(OS)' != 'Windows_NT' ">
+-		<TargetFrameworks>netstandard2.0;net5.0;net6.0-android</TargetFrameworks>
++		<TargetFrameworks>netstandard2.0</TargetFrameworks>
+ 	</PropertyGroup>
+ 	<PropertyGroup Condition=" '$(OS)' == 'Windows_NT' ">
+-		<TargetFrameworks>netstandard2.0;net5.0-windows10.0.17763.0;net6.0-android</TargetFrameworks>
++		<TargetFrameworks>netstandard2.0</TargetFrameworks>
+ 	</PropertyGroup>
+ 
+ 	<PropertyGroup>
+diff --git a/DesktopNotifications.Windows/DesktopNotifications.Windows.csproj b/DesktopNotifications.Windows/DesktopNotifications.Windows.csproj
+index 71c5cde..2a0ec75 100644
+--- a/DesktopNotifications.Windows/DesktopNotifications.Windows.csproj
++++ b/DesktopNotifications.Windows/DesktopNotifications.Windows.csproj
+@@ -1,11 +1,11 @@
+-﻿<Project Sdk="Microsoft.NET.Sdk">
++<Project Sdk="Microsoft.NET.Sdk">
+ 
+ 	<!--Note: Dotnet currently does not allow to build on non-windows platforms when a windows TFM is specified-->
+ 	<PropertyGroup Condition=" '$(OS)' != 'Windows_NT' ">
+-		<TargetFrameworks>netstandard2.0;net6.0-android</TargetFrameworks>
++		<TargetFrameworks>netstandard2.0</TargetFrameworks>
+ 	</PropertyGroup>
+ 	<PropertyGroup Condition=" '$(OS)' == 'Windows_NT' ">
+-		<TargetFrameworks>netstandard2.0;netcoreapp3.1;net5.0-windows10.0.17763.0;net6.0-android</TargetFrameworks>
++		<TargetFrameworks>netstandard2.0</TargetFrameworks>
+ 	</PropertyGroup>
+ 
+ 	<PropertyGroup>
+@@ -15,7 +15,7 @@
+ 		<Description>A cross-platform C# library for native desktop "toast" notifications.</Description>
+ 		<PackageLicenseExpression>MIT</PackageLicenseExpression>
+ 		<PackageProjectUrl>https://github.com/pr8x/DesktopNotifications</PackageProjectUrl>
+-		<TargetFrameworks>netstandard2.0;netcoreapp3.1;net5.0-windows10.0.17763.0</TargetFrameworks>
++		<TargetFrameworks>netstandard2.0</TargetFrameworks>
+ 	</PropertyGroup>
+ 
+ 	<ItemGroup Condition="'$(OS)' == 'Windows_NT'">
+diff --git a/DesktopNotifications/DesktopNotifications.csproj b/DesktopNotifications/DesktopNotifications.csproj
+index 7fd65a5..33dc9cd 100644
+--- a/DesktopNotifications/DesktopNotifications.csproj
++++ b/DesktopNotifications/DesktopNotifications.csproj
+@@ -1,11 +1,11 @@
+-﻿<Project Sdk="Microsoft.NET.Sdk">
++<Project Sdk="Microsoft.NET.Sdk">
+ 
+ 	<!--Note: Dotnet currently does not allow to build on non-windows platforms when a windows TFM is specified-->
+ 	<PropertyGroup Condition=" '$(OS)' != 'Windows_NT' ">
+-		<TargetFrameworks>netstandard2.0;net5.0;net6.0-android</TargetFrameworks>
++		<TargetFrameworks>netstandard2.0</TargetFrameworks>
+ 	</PropertyGroup>
+ 	<PropertyGroup Condition=" '$(OS)' == 'Windows_NT' ">
+-		<TargetFrameworks>netstandard2.0;netcoreapp3.1;net5.0-windows10.0.17763.0;net6.0-android</TargetFrameworks>
++		<TargetFrameworks>netstandard2.0</TargetFrameworks>
+ 	</PropertyGroup>
+ 	
+ 	<PropertyGroup>

@@ -1,0 +1,626 @@
+diff --git a/Core/Microsoft.Device.Sensors/Microsoft.Devices.Sensors.csproj b/Core/Microsoft.Device.Sensors/Microsoft.Devices.Sensors.csproj
+index df47983..3b919be 100644
+--- a/Core/Microsoft.Device.Sensors/Microsoft.Devices.Sensors.csproj
++++ b/Core/Microsoft.Device.Sensors/Microsoft.Devices.Sensors.csproj
+@@ -1,10 +1,10 @@
+-﻿<Project Sdk="Microsoft.NET.Sdk">
++<Project Sdk="Microsoft.NET.Sdk">
+ 	
+   <PropertyGroup Condition=" '$(OS)' != 'Windows_NT' ">
+-	<TargetFrameworks>net5.0;net6.0-android</TargetFrameworks>
++	<TargetFramework>net472</TargetFramework>
+   </PropertyGroup>
+   <PropertyGroup Condition=" '$(OS)' == 'Windows_NT' ">
+-	<TargetFrameworks>net5.0-windows10.0.17763.0;net6.0-android</TargetFrameworks>
++	<TargetFramework>net472</TargetFramework>
+   </PropertyGroup>
+ 	
+   <PropertyGroup>
+@@ -20,4 +20,7 @@
+     <ProjectReference Include="$(SolutionDir)\ThirdParty\fna\FNA.Core.csproj" />
+   </ItemGroup>
+ 
++  <ItemGroup>
++    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
++  </ItemGroup>
+ </Project>
+diff --git a/Core/Microsoft.Phone/Microsoft.Phone.csproj b/Core/Microsoft.Phone/Microsoft.Phone.csproj
+index 3f4fe54..b630d85 100644
+--- a/Core/Microsoft.Phone/Microsoft.Phone.csproj
++++ b/Core/Microsoft.Phone/Microsoft.Phone.csproj
+@@ -1,10 +1,10 @@
+-﻿<Project Sdk="Microsoft.NET.Sdk">
++<Project Sdk="Microsoft.NET.Sdk">
+ 
+   <PropertyGroup Condition=" '$(OS)' != 'Windows_NT' ">
+-	<TargetFrameworks>net5.0;net6.0-android</TargetFrameworks>
++	<TargetFramework>net472</TargetFramework>
+   </PropertyGroup>
+   <PropertyGroup Condition=" '$(OS)' == 'Windows_NT' ">
+-	<TargetFrameworks>net5.0-windows10.0.17763.0;net6.0-android</TargetFrameworks>
++	<TargetFramework>net472</TargetFramework>
+   </PropertyGroup>
+ 	
+   <PropertyGroup>
+@@ -12,4 +12,7 @@
+     <Version>8.0.0</Version>
+   </PropertyGroup>
+ 
++  <ItemGroup>
++    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
++  </ItemGroup>
+ </Project>
+diff --git a/Core/Microsoft.Xna.Framework.GamerServices/Microsoft.Xna.Framework.GamerServices.csproj b/Core/Microsoft.Xna.Framework.GamerServices/Microsoft.Xna.Framework.GamerServices.csproj
+index 7c84483..5e3122d 100644
+--- a/Core/Microsoft.Xna.Framework.GamerServices/Microsoft.Xna.Framework.GamerServices.csproj
++++ b/Core/Microsoft.Xna.Framework.GamerServices/Microsoft.Xna.Framework.GamerServices.csproj
+@@ -1,16 +1,16 @@
+-﻿<Project Sdk="Microsoft.NET.Sdk">
++<Project Sdk="Microsoft.NET.Sdk">
+ 
+ 
+   <PropertyGroup Condition=" '$(OS)' != 'Windows_NT' ">
+-	<TargetFrameworks>net5.0;net6.0-android</TargetFrameworks>
++	<TargetFramework>net472</TargetFramework>
+   </PropertyGroup>
+   <PropertyGroup Condition=" '$(OS)' == 'Windows_NT' ">
+-	<TargetFrameworks>net5.0-windows10.0.17763.0;net6.0-android</TargetFrameworks>
++	<TargetFramework>net472</TargetFramework>
+   </PropertyGroup>
+ 	
+   <PropertyGroup>
+-	<EFVersion Condition="'$(TargetFramework)' == 'net5.0-windows10.0.17763.0'">5.0.17</EFVersion>
+-	<EFVersion Condition="'$(TargetFramework)' != 'net5.0-windows10.0.17763.0'">6.0.8</EFVersion>
++	<EFVersion Condition="'$(TargetFramework)' == 'net5.0-windows10.0.17763.0'">3.1.32</EFVersion>
++	<EFVersion Condition="'$(TargetFramework)' != 'net5.0-windows10.0.17763.0'">3.1.32</EFVersion>
+     <Nullable>enable</Nullable>
+     <Version>4.0.0</Version>
+   </PropertyGroup>
+@@ -21,13 +21,9 @@
+     <PackageReference Include="HtmlAgilityPack.CssSelectors" Version="1.0.2" />
+     <PackageReference Include="Microsoft.EntityFrameworkCore" Version="$(EFVersion)" />
+     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="$(EFVersion)" />
+-    <PackageReference Condition="'$(TargetFramework)' != 'net6.0-android'" Include="Microsoft.Windows.Compatibility" Version="6.0.0" />
+   </ItemGroup>
+ 
+   <ItemGroup>
+-    <ProjectReference Include="$(SolutionDir)\ThirdParty\fna\FNA.Core.csproj" />
+-    <ProjectReference Include="$(SolutionDir)\Core\WPR.WindowsCompability\WPR.WindowsCompability.csproj" />
+-    <ProjectReference Include="$(SolutionDir)\Core\WPR.Common\WPR.Common.csproj" />
+   </ItemGroup>
+ 
+   <ItemGroup>
+@@ -49,4 +45,12 @@
+     </EmbeddedResource>
+   </ItemGroup>
+ 
++  <ItemGroup>
++    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
++  </ItemGroup>
++  <ItemGroup>
++    <ProjectReference Include="$(SolutionDir)\ThirdParty\fna\FNA.Core.csproj" />
++    <ProjectReference Include="$(SolutionDir)\Core\WPR.WindowsCompability\WPR.WindowsCompability.csproj" />
++    <ProjectReference Include="$(SolutionDir)\Core\WPR.Common\WPR.Common.csproj" />
++  </ItemGroup>
+ </Project>
+diff --git a/Core/Microsoft.Xna.Framework.GamerServices/SignedInGamer.cs b/Core/Microsoft.Xna.Framework.GamerServices/SignedInGamer.cs
+index 9f7f624..faf5b1f 100644
+--- a/Core/Microsoft.Xna.Framework.GamerServices/SignedInGamer.cs
++++ b/Core/Microsoft.Xna.Framework.GamerServices/SignedInGamer.cs
+@@ -1,4 +1,4 @@
+-﻿using WPR.WindowsCompability;
++using WPR.WindowsCompability;
+ using WPR.Common;
+ 
+ using Microsoft.EntityFrameworkCore;
+@@ -157,8 +157,8 @@ namespace Microsoft.Xna.Framework.GamerServices
+ 
+                 if (callback != null)
+                 {
+-                    TaskCompletionSource source = new TaskCompletionSource(state);
+-                    source.SetResult();
++                    TaskCompletionSource<bool> source = new TaskCompletionSource<bool>(state);
++                    source.SetResult(true);
+ 
+                     callback(source.Task);
+                 }
+diff --git a/Core/Microsoft.Xna.Framework.GamerServices/TrueAchievements/Scraper.cs b/Core/Microsoft.Xna.Framework.GamerServices/TrueAchievements/Scraper.cs
+index 6374f73..f0759f4 100644
+--- a/Core/Microsoft.Xna.Framework.GamerServices/TrueAchievements/Scraper.cs
++++ b/Core/Microsoft.Xna.Framework.GamerServices/TrueAchievements/Scraper.cs
+@@ -1,4 +1,4 @@
+-﻿using ExCSS;
++using ExCSS;
+ using HtmlAgilityPack;
+ using WPR.Common;
+ 
+@@ -80,7 +80,7 @@ namespace Microsoft.Xna.Framework.GamerServices.TrueAchievements
+                     Key = keyFinal,
+                     Name = achiKey.InnerText,
+                     Description = achiScoreAndDesc.InnerText,
+-                    _IconPath = Path.GetRelativePath(Configuration.Current!.DataStorePath!, imagePaths[i]),
++                    _IconPath = WPR.Common.PathCompat.GetRelativePath(Configuration.Current!.DataStorePath!, imagePaths[i]),
+                     GamerScore = achiScore,
+                     IsEarned = false,
+                     HowToEarn = achiScoreAndDesc.InnerText,
+diff --git a/Core/System.Device/System.Device.csproj b/Core/System.Device/System.Device.csproj
+index 8028d6b..8e9619e 100644
+--- a/Core/System.Device/System.Device.csproj
++++ b/Core/System.Device/System.Device.csproj
+@@ -1,14 +1,17 @@
+ <Project Sdk="Microsoft.NET.Sdk">
+ 
+   <PropertyGroup Condition=" '$(OS)' != 'Windows_NT' ">
+-	<TargetFrameworks>net5.0;net6.0-android</TargetFrameworks>
++	<TargetFramework>net472</TargetFramework>
+   </PropertyGroup>
+   <PropertyGroup Condition=" '$(OS)' == 'Windows_NT' ">
+-	<TargetFrameworks>net5.0-windows10.0.17763.0;net6.0-android</TargetFrameworks>
++	<TargetFramework>net472</TargetFramework>
+   </PropertyGroup>
+   <PropertyGroup>
+     <Nullable>enable</Nullable>
+     <Version>2.0.5.0</Version>
+   </PropertyGroup>
+ 
++  <ItemGroup>
++    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
++  </ItemGroup>
+ </Project>
+diff --git a/Core/WPR.Common/FileCompat.cs b/Core/WPR.Common/FileCompat.cs
+new file mode 100644
+index 0000000..621ca43
+--- /dev/null
++++ b/Core/WPR.Common/FileCompat.cs
+@@ -0,0 +1,15 @@
++using System.IO;
++
++namespace WPR.Common
++{
++    public static class FileCompat
++    {
++        // File.Move(source, dest, overwrite) is .NET Core 3.0+ only.
++        public static void Move(string sourceFileName, string destFileName, bool overwrite)
++        {
++            if (overwrite && File.Exists(destFileName))
++                File.Delete(destFileName);
++            File.Move(sourceFileName, destFileName);
++        }
++    }
++}
+diff --git a/Core/WPR.Common/NativeUI.cs b/Core/WPR.Common/NativeUI.cs
+index 5888959..faebb65 100644
+--- a/Core/WPR.Common/NativeUI.cs
++++ b/Core/WPR.Common/NativeUI.cs
+@@ -1,42 +1,37 @@
+-﻿using DesktopNotifications;
+-using DesktopNotifications.Apple;
+-using DesktopNotifications.FreeDesktop;
+-using DesktopNotifications.Windows;
++using DesktopNotifications;
+ 
+-#if __ANDROID__
+-using DesktopNotifications.Android;
+-#endif
+-
+-using System.Runtime.InteropServices;
+ using System;
++using System.Threading.Tasks;
+ 
+ namespace WPR.Common
+ {
+     public static class NativeUI
+     {
+-        public static INotificationManager NotificationManager { get; set; }
++        public static INotificationManager NotificationManager { get; set; } = new NoopNotificationManager();
+ 
+-        public static void Initialize(object hostControl = null)
++        public static void Initialize(object? hostControl = null)
+         {
+-#if __ANDROID__
+-            NotificationManager = new AndroidNotificationManager((hostControl as Android.Content.Context)!);
+-#else
+-            if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+-            {
+-                NotificationManager = new FreeDesktopNotificationManager();
+-            } 
+-            else if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+-            {
+-                NotificationManager = new WindowsNotificationManager();
+-            }
+-            else if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+-            {
+-                NotificationManager = new AppleNotificationManager();
+-            } else {
+-                throw new PlatformNotSupportedException();
+-            }
+-#endif
+             NotificationManager.Initialize();
+         }
+     }
++
++    internal sealed class NoopNotificationManager : INotificationManager
++    {
++        public string? LaunchActionId => null;
++
++#pragma warning disable CS0067
++        public event EventHandler<NotificationActivatedEventArgs>? NotificationActivated;
++        public event EventHandler<NotificationDismissedEventArgs>? NotificationDismissed;
++#pragma warning restore CS0067
++
++        public Task Initialize() => Task.CompletedTask;
++
++        public Task ShowNotification(Notification notification, DateTimeOffset? expirationTime = null) => Task.CompletedTask;
++
++        public Task ScheduleNotification(Notification notification, DateTimeOffset deliveryTime, DateTimeOffset? expirationTime = null) => Task.CompletedTask;
++
++        public void Dispose()
++        {
++        }
++    }
+ }
+diff --git a/Core/WPR.Common/NullableAttributes.cs b/Core/WPR.Common/NullableAttributes.cs
+new file mode 100644
+index 0000000..df28e81
+--- /dev/null
++++ b/Core/WPR.Common/NullableAttributes.cs
+@@ -0,0 +1,13 @@
++#if NETFRAMEWORK
++using System;
++
++namespace System.Diagnostics.CodeAnalysis
++{
++    [AttributeUsage(AttributeTargets.Parameter, Inherited = false)]
++    public sealed class MaybeNullWhenAttribute : Attribute
++    {
++        public MaybeNullWhenAttribute(bool returnValue) => ReturnValue = returnValue;
++        public bool ReturnValue { get; }
++    }
++}
++#endif
+diff --git a/Core/WPR.Common/PathCompat.cs b/Core/WPR.Common/PathCompat.cs
+new file mode 100644
+index 0000000..2015349
+--- /dev/null
++++ b/Core/WPR.Common/PathCompat.cs
+@@ -0,0 +1,25 @@
++using System;
++using System.IO;
++
++namespace WPR.Common
++{
++    public static class PathCompat
++    {
++        // Path.GetRelativePath is .NET Core 2.0+; .NET Framework 4.7.2 lacks it.
++        public static string GetRelativePath(string relativeTo, string path)
++        {
++            string basePath = Path.GetFullPath(relativeTo);
++            string separator = Path.DirectorySeparatorChar.ToString();
++            if (!basePath.EndsWith(separator, StringComparison.Ordinal))
++                basePath += separator;
++
++            Uri baseUri = new Uri(basePath);
++            Uri targetUri = new Uri(Path.GetFullPath(path));
++            if (baseUri.Scheme != targetUri.Scheme || baseUri.Authority != targetUri.Authority)
++                return Path.GetFullPath(path);
++
++            string relative = Uri.UnescapeDataString(baseUri.MakeRelativeUri(targetUri).ToString());
++            return relative.Replace('/', Path.DirectorySeparatorChar);
++        }
++    }
++}
+diff --git a/Core/WPR.Common/WPR.Common.csproj b/Core/WPR.Common/WPR.Common.csproj
+index c59ae78..77d8652 100644
+--- a/Core/WPR.Common/WPR.Common.csproj
++++ b/Core/WPR.Common/WPR.Common.csproj
+@@ -1,10 +1,10 @@
+-﻿<Project Sdk="Microsoft.NET.Sdk">
++<Project Sdk="Microsoft.NET.Sdk">
+ 
+   <PropertyGroup Condition=" '$(OS)' != 'Windows_NT' ">
+-	<TargetFrameworks>net5.0;net6.0-android</TargetFrameworks>
++	<TargetFramework>net472</TargetFramework>
+   </PropertyGroup>
+   <PropertyGroup Condition=" '$(OS)' == 'Windows_NT' ">
+-	<TargetFrameworks>net5.0-windows10.0.17763.0;net6.0-android</TargetFrameworks>
++	<TargetFramework>net472</TargetFramework>
+   </PropertyGroup>
+   <PropertyGroup>
+ 	<SupportedOSPlatformVersion Condition="'$(TargetFramework)' == 'net6.0-android'">21</SupportedOSPlatformVersion>
+@@ -12,15 +12,13 @@
+   </PropertyGroup>
+   <ItemGroup>
+     <PackageReference Include="Newtonsoft.Json" Version="13.0.1" />
+-    <PackageReference Include="Xamarin.Essentials" Version="1.7.3" />
+   </ItemGroup>
+ 
+   <ItemGroup>
+-	<ProjectReference Condition="'$(TargetFramework)' == 'net6.0-android'" Include="$(SolutionDir)\ThirdParty\DesktopNotifications\DesktopNotifications.Android\DesktopNotifications.Android.csproj" />
+-    <ProjectReference Include="$(SolutionDir)\ThirdParty\DesktopNotifications\DesktopNotifications.Apple\DesktopNotifications.Apple.csproj" />
+-    <ProjectReference Include="$(SolutionDir)\ThirdParty\DesktopNotifications\DesktopNotifications.FreeDesktop\DesktopNotifications.FreeDesktop.csproj" />
+-    <ProjectReference Include="$(SolutionDir)\ThirdParty\DesktopNotifications\DesktopNotifications.Windows\DesktopNotifications.Windows.csproj" />
+     <ProjectReference Include="$(SolutionDir)\ThirdParty\DesktopNotifications\DesktopNotifications\DesktopNotifications.csproj" />
+   </ItemGroup>
+ 
++  <ItemGroup>
++    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
++  </ItemGroup>
+ </Project>
+diff --git a/Core/WPR.Common/WWWAccess.cs b/Core/WPR.Common/WWWAccess.cs
+index 1a3a9f2..16f9ea0 100644
+--- a/Core/WPR.Common/WWWAccess.cs
++++ b/Core/WPR.Common/WWWAccess.cs
+@@ -9,7 +9,7 @@ namespace WPR.Common
+         public static async Task<string> CallUrlForString(string fullUrl)
+         {
+             HttpClient client = new HttpClient();
+-            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls13;
++            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+             client.DefaultRequestHeaders.Accept.Clear();
+             var response = client.GetStringAsync(fullUrl);
+             return await response;
+@@ -17,7 +17,7 @@ namespace WPR.Common
+         public static async Task<byte[]> CallUrlDownload(string fullUrl)
+         {
+             HttpClient client = new HttpClient();
+-            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls13;
++            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+             client.DefaultRequestHeaders.Accept.Clear();
+             var response = client.GetByteArrayAsync(fullUrl);
+             return await response;
+diff --git a/Core/WPR.StandardCompability/WPR.StandardCompability.csproj b/Core/WPR.StandardCompability/WPR.StandardCompability.csproj
+index 2d824e5..242b548 100644
+--- a/Core/WPR.StandardCompability/WPR.StandardCompability.csproj
++++ b/Core/WPR.StandardCompability/WPR.StandardCompability.csproj
+@@ -1,13 +1,16 @@
+ <Project Sdk="Microsoft.NET.Sdk">
+   <PropertyGroup Condition=" '$(OS)' != 'Windows_NT' ">
+-	<TargetFrameworks>net5.0;net6.0-android</TargetFrameworks>
++	<TargetFramework>net472</TargetFramework>
+   </PropertyGroup>
+   <PropertyGroup Condition=" '$(OS)' == 'Windows_NT' ">
+-	<TargetFrameworks>net5.0-windows10.0.17763.0;net6.0-android</TargetFrameworks>
++	<TargetFramework>net472</TargetFramework>
+   </PropertyGroup>
+ 
+   <PropertyGroup>
+     <Nullable>enable</Nullable>
+   </PropertyGroup>
+ 
++  <ItemGroup>
++    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
++  </ItemGroup>
+ </Project>
+diff --git a/Core/WPR.WindowsCompability/WPR.WindowsCompability.csproj b/Core/WPR.WindowsCompability/WPR.WindowsCompability.csproj
+index f6fc1c3..5de2cb6 100644
+--- a/Core/WPR.WindowsCompability/WPR.WindowsCompability.csproj
++++ b/Core/WPR.WindowsCompability/WPR.WindowsCompability.csproj
+@@ -1,10 +1,10 @@
+-﻿<Project Sdk="Microsoft.NET.Sdk">
++<Project Sdk="Microsoft.NET.Sdk">
+ 
+   <PropertyGroup Condition=" '$(OS)' != 'Windows_NT' ">
+-	<TargetFrameworks>net5.0;net6.0-android</TargetFrameworks>
++	<TargetFramework>net472</TargetFramework>
+   </PropertyGroup>
+   <PropertyGroup Condition=" '$(OS)' == 'Windows_NT' ">
+-	<TargetFrameworks>net5.0-windows10.0.17763.0;net6.0-android</TargetFrameworks>
++	<TargetFramework>net472</TargetFramework>
+   </PropertyGroup>
+   <PropertyGroup>
+     <Nullable>enable</Nullable>
+@@ -13,4 +13,7 @@
+     <ProjectReference Include="$(SolutionDir)\Core\WPR.Common\WPR.Common.csproj" />
+   </ItemGroup>
+ 
++  <ItemGroup>
++    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
++  </ItemGroup>
+ </Project>
+diff --git a/Core/WPR.XnaCompabilityPatch/WPR.XnaCompability.csproj b/Core/WPR.XnaCompabilityPatch/WPR.XnaCompability.csproj
+index e34d741..f5b1b91 100644
+--- a/Core/WPR.XnaCompabilityPatch/WPR.XnaCompability.csproj
++++ b/Core/WPR.XnaCompabilityPatch/WPR.XnaCompability.csproj
+@@ -1,10 +1,10 @@
+-﻿<Project Sdk="Microsoft.NET.Sdk">
++<Project Sdk="Microsoft.NET.Sdk">
+ 
+   <PropertyGroup Condition=" '$(OS)' != 'Windows_NT' ">
+-	<TargetFrameworks>net5.0;net6.0-android</TargetFrameworks>
++	<TargetFramework>net472</TargetFramework>
+   </PropertyGroup>
+   <PropertyGroup Condition=" '$(OS)' == 'Windows_NT' ">
+-	<TargetFrameworks>net5.0-windows10.0.17763.0;net6.0-android</TargetFrameworks>
++	<TargetFramework>net472</TargetFramework>
+   </PropertyGroup>
+   <PropertyGroup>
+ 	  <Nullable>enable</Nullable>
+@@ -13,4 +13,7 @@
+     <ProjectReference Include="$(SolutionDir)\ThirdParty\fna\FNA.Core.csproj" />
+   </ItemGroup>
+ 
++  <ItemGroup>
++    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
++  </ItemGroup>
+ </Project>
+diff --git a/Core/WPR/ApplicationLaunch.cs b/Core/WPR/ApplicationLaunch.cs
+index 866110b..8360235 100644
+--- a/Core/WPR/ApplicationLaunch.cs
++++ b/Core/WPR/ApplicationLaunch.cs
+@@ -1,7 +1,9 @@
+-﻿using Microsoft.Xna.Framework.Input.Touch;
++using Microsoft.Xna.Framework.Input.Touch;
+ using Microsoft.Xna.Framework;
+ using System.Reflection;
++#if NET5_0_OR_GREATER
+ using System.Runtime.Loader;
++#endif
+ using WPR.Models;
+ using WPR.Common;
+ 
+@@ -22,10 +24,21 @@ namespace WPR
+ 
+         static ApplicationLaunch()
+         {
++#if NET5_0_OR_GREATER
+             AssemblyLoadContext.Default.Resolving += (loadContext, name) =>
+             {
+                 return loadContext.LoadFromAssemblyPath(Path.Combine(CurrentProductFolder, name.Name + ".dll"));
+             };
++#else
++            AppDomain.CurrentDomain.AssemblyResolve += (sender, args) =>
++            {
++                string? name = new AssemblyName(args.Name).Name;
++                if (string.IsNullOrEmpty(name))
++                    return null;
++                string path = Path.Combine(CurrentProductFolder, name + ".dll");
++                return File.Exists(path) ? Assembly.LoadFrom(path) : null;
++            };
++#endif
+         }
+ 
+         public static async Task Start(Application app, Action<DisplayOrientation>? requestOrientation = null)
+@@ -42,7 +55,11 @@ namespace WPR
+             FNAPlatform.TitleLocation = folderPath;
+             string curDir = Directory.GetCurrentDirectory();
+ 
++#if NET5_0_OR_GREATER
+             Assembly assem = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(folderPath, AssemblyNameStandardization.Process(app.Assembly)));
++#else
++            Assembly assem = Assembly.LoadFrom(Path.Combine(folderPath, AssemblyNameStandardization.Process(app.Assembly)));
++#endif
+ 
+             Directory.SetCurrentDirectory(folderPath);
+ 
+diff --git a/Core/WPR/ApplicationPatcher.cs b/Core/WPR/ApplicationPatcher.cs
+index ac0ba97..5545705 100644
+--- a/Core/WPR/ApplicationPatcher.cs
++++ b/Core/WPR/ApplicationPatcher.cs
+@@ -1,4 +1,4 @@
+-﻿using Mono.Cecil;
++using Mono.Cecil;
+ using Mono.Cecil.Cil;
+ using System.Xml.Serialization;
+ using Mono.Cecil.Rocks;
+@@ -485,8 +485,8 @@ namespace WPR
+             assemblyData.Write(modulePath + ".new");
+             assemblyData.Dispose();
+ 
+-            File.Move(modulePath, modulePathNameStandardized + ".original", true);
+-            File.Move(modulePath + ".new", modulePathNameStandardized, true);
++            WPR.Common.FileCompat.Move(modulePath, modulePathNameStandardized + ".original", true);
++            WPR.Common.FileCompat.Move(modulePath + ".new", modulePathNameStandardized, true);
+         }
+ 
+         public void Patch(string appRootPath, Action<int> progress, CancellationToken token)
+diff --git a/Core/WPR/AudioCompabilityConverter.cs b/Core/WPR/AudioCompabilityConverter.cs
+index d56fa2f..c63d613 100644
+--- a/Core/WPR/AudioCompabilityConverter.cs
++++ b/Core/WPR/AudioCompabilityConverter.cs
+@@ -1,4 +1,4 @@
+-﻿using System;
++using System;
+ using System.IO;
+ using System.Threading;
+ using System.Linq;
+@@ -115,8 +115,8 @@ namespace WPR
+ 
+                     headerCheckFile.Dispose();
+ 
+-                    File.Move(filename, filename + ".original", true);
+-                    File.Move(newFilename, filename, true);
++                    WPR.Common.FileCompat.Move(filename, filename + ".original", true);
++                    WPR.Common.FileCompat.Move(newFilename, filename, true);
+ 
+                     countSoFar++;
+                     progressReport((int)(countSoFar * 100.0 / totalCount));
+diff --git a/Core/WPR/WPR.csproj b/Core/WPR/WPR.csproj
+index d0cf39d..aae9002 100644
+--- a/Core/WPR/WPR.csproj
++++ b/Core/WPR/WPR.csproj
+@@ -1,14 +1,14 @@
+-﻿<Project Sdk="Microsoft.NET.Sdk">
++<Project Sdk="Microsoft.NET.Sdk">
+ 
+   <PropertyGroup Condition=" '$(OS)' != 'Windows_NT' ">
+-	<TargetFrameworks>net5.0;net6.0-android</TargetFrameworks>
++	<TargetFramework>net472</TargetFramework>
+   </PropertyGroup>
+   <PropertyGroup Condition=" '$(OS)' == 'Windows_NT' ">
+-	<TargetFrameworks>net5.0-windows10.0.17763.0;net6.0-android</TargetFrameworks>
++	<TargetFramework>net472</TargetFramework>
+   </PropertyGroup>
+   <PropertyGroup>
+-	<EFVersion Condition="'$(TargetFramework)' == 'net5.0-windows10.0.17763.0'">5.0.17</EFVersion>
+-	<EFVersion Condition="'$(TargetFramework)' != 'net5.0-windows10.0.17763.0'">6.0.8</EFVersion>
++	<EFVersion Condition="'$(TargetFramework)' == 'net5.0-windows10.0.17763.0'">3.1.32</EFVersion>
++	<EFVersion Condition="'$(TargetFramework)' != 'net5.0-windows10.0.17763.0'">3.1.32</EFVersion>
+ 	<SupportedOSPlatformVersion Condition="'$(TargetFramework)' == 'net6.0-android'">21</SupportedOSPlatformVersion>
+ 	<Nullable>enable</Nullable>
+   </PropertyGroup>
+@@ -33,4 +33,7 @@
+     <ProjectReference Include="$(SolutionDir)\Core\WPR.XnaCompabilityPatch\WPR.XnaCompability.csproj" />
+     <ProjectReference Include="$(SolutionDir)\Core\WPR.StandardCompability\WPR.StandardCompability.csproj" />
+   </ItemGroup>
++  <ItemGroup>
++    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
++  </ItemGroup>
+ </Project>
+diff --git a/Core/WPR/WprHarmonyProbe.cs b/Core/WPR/WprHarmonyProbe.cs
+new file mode 100644
+index 0000000..03181eb
+--- /dev/null
++++ b/Core/WPR/WprHarmonyProbe.cs
+@@ -0,0 +1,14 @@
++using System;
++
++namespace WPR
++{
++    // Minimal entry used by the HarmonyOS host to prove WPR.Core is loaded and
++    // executing under the AOT+interpreter Mono runtime.
++    public static class WprHarmonyProbe
++    {
++        public static int Run()
++        {
++            return AssemblyNameStandardization.Process("WPR*0.0.1").Length;
++        }
++    }
++}
+diff --git a/Directory.Build.props b/Directory.Build.props
+new file mode 100644
+index 0000000..66325ee
+--- /dev/null
++++ b/Directory.Build.props
+@@ -0,0 +1,5 @@
++<Project>
++  <PropertyGroup>
++    <LangVersion>latest</LangVersion>
++  </PropertyGroup>
++</Project>
+diff --git a/Directory.Build.targets b/Directory.Build.targets
+new file mode 100644
+index 0000000..0686899
+--- /dev/null
++++ b/Directory.Build.targets
+@@ -0,0 +1,6 @@
++<Project>
++  <ItemGroup Condition="'$(TargetFramework)' == 'net472'">
++    <Reference Include="System.Net.Http" />
++    <Reference Include="System.IO.Compression" />
++  </ItemGroup>
++</Project>
+diff --git a/NuGet.Config b/NuGet.Config
+index 03bc7df..4d736c1 100644
+--- a/NuGet.Config
++++ b/NuGet.Config
+@@ -2,8 +2,6 @@
+ <configuration>
+   <packageSources>
+     <clear />
+-	  <add key="avalonia-all@Local" value="https://pkgs.dev.azure.com/AvaloniaUI/AvaloniaUI/_packaging/avalonia-all%40Local/nuget/v3/index.json" protocolVersion="3" />
+-    <add key="AvaloniaCI" value="https://nuget.avaloniaui.net/repository/avalonia-all/index.json" protocolVersion="3" />
+     <add key="nuget.org" value="https://api.nuget.org/v3/index.json" protocolVersion="3" />
+   </packageSources>
+-</configuration>
+\ No newline at end of file
++</configuration>
