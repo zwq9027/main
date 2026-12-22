@@ -62,7 +62,6 @@ typedef void (*MonoSetAssembliesPathFn)(const char*);
 typedef void* (*MonoObjectToStringFn)(void*, void**);
 typedef char* (*MonoStringToUtf8Fn)(void*);
 typedef void (*MonoFreeFn)(void*);
-typedef void (*MonoDomainSetConfigFn)(void*, const char*, const char*);
 typedef int (*SDLSetHintFn)(const char*, const char*);
 }
 
@@ -80,7 +79,6 @@ static MonoSetAssembliesPathFn g_set_assemblies_path = nullptr;
 static MonoObjectToStringFn g_object_to_string = nullptr;
 static MonoStringToUtf8Fn g_string_to_utf8 = nullptr;
 static MonoFreeFn g_mono_free = nullptr;
-static MonoDomainSetConfigFn g_domain_set_config = nullptr;
 
 static std::mutex g_monoInitMutex;
 static std::string g_assemblyPaths;
@@ -195,7 +193,6 @@ static bool ensureMonoInitialized(const char* assemblyPath, std::string& error) 
     auto object_to_string = reinterpret_cast<MonoObjectToStringFn>(dlsym(handle, "mono_object_to_string"));
     auto string_to_utf8 = reinterpret_cast<MonoStringToUtf8Fn>(dlsym(handle, "mono_string_to_utf8"));
     auto mono_free = reinterpret_cast<MonoFreeFn>(dlsym(handle, "mono_free"));
-    auto domain_set_config = reinterpret_cast<MonoDomainSetConfigFn>(dlsym(handle, "mono_domain_set_config"));
 
     if (!init_version || !assembly_open || !get_image || !class_from_name ||
         !get_method || !runtime_invoke || !unbox || !set_aot_mode || !set_assemblies_path) {
@@ -244,13 +241,9 @@ static bool ensureMonoInitialized(const char* assemblyPath, std::string& error) 
     g_object_to_string = object_to_string;
     g_string_to_utf8 = string_to_utf8;
     g_mono_free = mono_free;
-    g_domain_set_config = domain_set_config;
-    if (domain_set_config) {
-        // AppDomain.CurrentDomain.BaseDirectory is null when the runtime is
-        // embedded this way. FNA's GetBaseDirectory() returns it on Linux and
-        // then Path.Combine(null, ...) throws. Give the domain an app base.
-        domain_set_config(domain, (baseDir + "/").c_str(), nullptr);
-    }
+    // NOTE: do not call mono_domain_set_config here. In this AOT+interp
+    // runtime the call crashes inside ensureMonoInitialized. FNA's
+    // GetBaseDirectory fallback handles AppDomain.BaseDirectory == null.
     g_assemblyPaths = assemblyPaths;
     return true;
 }
