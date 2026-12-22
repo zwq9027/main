@@ -89,9 +89,18 @@ index ab0a58f..f1bc119 100644
  			}
  			string result = SDL.SDL_GetBasePath();
 diff --git a/src/Game.cs b/src/Game.cs
-index be1345e..9caac5d 100644
+index be1345e..457b6b6 100644
 --- a/src/Game.cs
 +++ b/src/Game.cs
+@@ -207,7 +207,7 @@ namespace Microsoft.Xna.Framework
+ 		private bool isDisposed;
+ 
+ 		private readonly GameTime gameTime;
+-		private Stopwatch gameTimer;
++		private FNAStopwatch gameTimer;
+ 		private TimeSpan accumulatedElapsedTime;
+ 		private long previousTicks = 0;
+ 		private int updateFrameLag;
 @@ -240,7 +240,9 @@ namespace Microsoft.Xna.Framework
  
  		public Game()
@@ -112,6 +121,24 @@ index be1345e..9caac5d 100644
  
  				isDisposed = true;
  			}
+@@ -392,7 +394,7 @@ namespace Microsoft.Xna.Framework
+ 			if (!hasInitialized)
+ 			{
+ 				DoInitialize();
+-				gameTimer = Stopwatch.StartNew();
++				gameTimer = FNAStopwatch.StartNew();
+ 				hasInitialized = true;
+ 			}
+ 
+@@ -412,7 +414,7 @@ namespace Microsoft.Xna.Framework
+ 			BeginRun();
+ 			BeforeLoop();
+ 
+-			gameTimer = Stopwatch.StartNew();
++			gameTimer = FNAStopwatch.StartNew();
+ 			RunLoop();
+ 
+ 			EndRun();
 @@ -649,15 +651,12 @@ namespace Microsoft.Xna.Framework
  				Services.GetService(typeof(IGraphicsDeviceService));
  			if (graphicsDeviceService != null)
@@ -183,12 +210,15 @@ index c7319d3..51b29d7 100644
  			// Call the DeviceCreated Event
  			OnDeviceCreated(this, EventArgs.Empty);
 diff --git a/src/Media/MediaPlayer.cs b/src/Media/MediaPlayer.cs
-index cb62c6c..6b66dd6 100644
+index cb62c6c..0d0f6ed 100644
 --- a/src/Media/MediaPlayer.cs
 +++ b/src/Media/MediaPlayer.cs
-@@ -153,7 +153,25 @@ namespace Microsoft.Xna.Framework.Media
+@@ -151,9 +151,27 @@ namespace Microsoft.Xna.Framework.Media
+ 		 * least be consistent.
+ 		 * -flibit
  		 */
- 		private static Stopwatch timer = new Stopwatch();
+-		private static Stopwatch timer = new Stopwatch();
++		private static FNAStopwatch timer = new FNAStopwatch();
  
 -		private static readonly Random random = new Random();
 +		// OHOS AOT+interp: System.Random's static constructor calls
@@ -213,6 +243,28 @@ index cb62c6c..6b66dd6 100644
  
  		#endregion
  
+diff --git a/src/Media/Xiph/VideoPlayer.cs b/src/Media/Xiph/VideoPlayer.cs
+index 147aae7..c9a39e0 100644
+--- a/src/Media/Xiph/VideoPlayer.cs
++++ b/src/Media/Xiph/VideoPlayer.cs
+@@ -387,7 +387,7 @@ namespace Microsoft.Xna.Framework.Media
+ 		#region Private Member Data: XNA VideoPlayer Implementation
+ 
+ 		// We use this to update our PlayPosition.
+-		private Stopwatch timer;
++		private FNAStopwatch timer;
+ 
+ 		// Store this to optimize things on our end.
+ 		private RenderTargetBinding[] videoTexture;
+@@ -464,7 +464,7 @@ namespace Microsoft.Xna.Framework.Media
+ 			Volume = 1.0f;
+ 
+ 			// Initialize private members.
+-			timer = new Stopwatch();
++			timer = new FNAStopwatch();
+ 			videoTexture = new RenderTargetBinding[1];
+ 		}
+ 
 diff --git a/src/Utilities/FNADllMap.cs b/src/Utilities/FNADllMap.cs
 index a0fc3b6..551943e 100644
 --- a/src/Utilities/FNADllMap.cs
@@ -236,3 +288,106 @@ index a0fc3b6..551943e 100644
  			{
  				// Let's hope for the best...
  				return;
+--- a/FNA.Core.csproj
++++ b/FNA.Core.csproj
+@@ -331,6 +331,7 @@
+ 		<Compile Include="src\Utilities\AssemblyHelper.cs" />
+ 		<Compile Include="src\Utilities\FileHelpers.cs" />
+ 		<Compile Include="src\Utilities\FNADllMap.cs" />
++		<Compile Include="src\Utilities\FNAStopwatch.cs" />
+ 		<Compile Include="src\Utilities\FNAInternalExtensions.cs" />
+ 		<Compile Include="src\Utilities\XamarinHelper.cs" />
+ 		<Compile Include="src\Vector2.cs" />
+diff --git a/src/Utilities/FNAStopwatch.cs b/src/Utilities/FNAStopwatch.cs
+new file mode 100644
+index 0000000..c9ebec3
+--- /dev/null
++++ b/src/Utilities/FNAStopwatch.cs
+@@ -0,0 +1,87 @@
++#region License
++/* FNA - XNA4 Reimplementation for Desktop Platforms
++ * Copyright 2009-2022 Ethan Lee and the MonoGame Team
++ *
++ * Released under the Microsoft Public License.
++ * See LICENSE for details.
++ */
++#endregion
++
++#region Using Statements
++using System;
++#endregion
++
++namespace Microsoft.Xna.Framework
++{
++	/// <summary>
++	/// Stopwatch replacement for the OHOS AOT+interpreter runtime.
++	/// System.Diagnostics.Stopwatch.GetTimestamp calls Interop.Sys, which
++	/// requires System.Native. DateTime.UtcNow uses the runtime clock and does
++	/// not need that native interop. ElapsedTicks is in 100ns TimeSpan ticks,
++	/// matching the stopwatch frequency used by FNA.
++	/// </summary>
++	internal sealed class FNAStopwatch
++	{
++		public static readonly long Frequency = TimeSpan.TicksPerSecond;
++		public static readonly bool IsHighResolution = true;
++
++		private long started;
++		private long elapsed;
++		private bool isRunning;
++
++		public bool IsRunning
++		{
++			get { return isRunning; }
++		}
++
++		public long ElapsedTicks
++		{
++			get
++			{
++				return isRunning ? DateTime.UtcNow.Ticks - started + elapsed : elapsed;
++			}
++		}
++
++		public TimeSpan Elapsed
++		{
++			get { return TimeSpan.FromTicks(ElapsedTicks); }
++		}
++
++		public long ElapsedMilliseconds
++		{
++			get { return ElapsedTicks / TimeSpan.TicksPerMillisecond; }
++		}
++
++		public static FNAStopwatch StartNew()
++		{
++			FNAStopwatch result = new FNAStopwatch();
++			result.Start();
++			return result;
++		}
++
++		public void Start()
++		{
++			if (!isRunning)
++			{
++				started = DateTime.UtcNow.Ticks;
++				isRunning = true;
++			}
++		}
++
++		public void Stop()
++		{
++			if (isRunning)
++			{
++				elapsed += DateTime.UtcNow.Ticks - started;
++				isRunning = false;
++			}
++		}
++
++		public void Reset()
++		{
++			started = 0;
++			elapsed = 0;
++			isRunning = false;
++		}
++	}
++}
