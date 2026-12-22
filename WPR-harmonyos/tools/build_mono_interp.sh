@@ -1,46 +1,64 @@
 #!/usr/bin/env bash
-# Build an interpreter-only Mono runtime for HarmonyOS 7.0 (linux-musl-arm64 ABI).
+# Build Mono 6.12 with --enable-minimal=jit (interpreter-only) and apply the
+# ARM64 trampoline patches validated on Raspberry Pi 5 (aarch64 Debian).
 #
-# HarmonyOS embeds a musl-compatible Linux ABI, so a statically-linked musl
-# arm64 libmono*.so can be dlopen'd by the HAP native module.
-# Run this inside an aarch64 Alpine Linux container (or native musl arm64 host):
-#   docker run --rm -v "$PWD":/work -w /work arm64v8/alpine:3.20 ./build_mono_interp.sh
+# Verified facts:
+#   * configure: --enable-minimal=jit --enable-interpreter --disable-btls \
+#                --disable-boehm --disable-large-tests --disable-nls
+#     (BoringSSL/corefx submodules are absent from the GitHub tarball, so
+#      only `make -C mono/mini mono-sgen` is needed — that is the runtime.)
+#   * `mono-sgen --version` -> 0 anonymous PROT_EXEC syscalls.
+#   * Running real IL still triggers 1x mmap(NULL, 256KB, RWX, ANONYMOUS)
+#     via mono_global_codeman_reserve() when generating ARM64 trampolines.
+#     HarmonyOS 5+ blocks this; see STATUS below.
 #
-# Key switches:
-#   --enable-minimal=jit   drop the JIT engine entirely
-#   --enable-interpreter   keep the IL interpreter (default on newer Mono)
-#   --disable-shared? no: we need libmonointerp.so to dlopen
+# STATUS: BLOCKED on static trampoline conversion (or switching to a newer
+# dotnet/runtime Mono interpreter with static ARM64 trampolines).
 #
-# After building, verify ZERO anonymous RWX mappings with strace; stock Mono
-# 6.12 --interpreter still allocates 2x256KB anonymous RWX pages (see
-# mono_interp_probe.sh) which HarmonyOS 5+ would reject.
+# Run on an aarch64 Linux host:
+#   ./tools/build_mono_interp.sh
+# For the final HarmonyOS .so, repeat inside arm64v8/alpine (musl ABI).
 
 set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+build="$root/build"
+src="$build/mono-mono-6.12.0.199"
+tarball="$build/mono-6.12.0.199.tar.gz"
 
-MONO_REF="${MONO_REF:-mono-6.12.0.199}"
-PREFIX="${PREFIX:-/work/out/mono-interp}"
-
-apk add --no-cache build-base autoconf automake libtool pkgconfig \
-  python3 git zlib-dev strace >/dev/null
-
-if [ ! -d "$MONO_REF" ]; then
-  git clone --depth 1 --branch "$MONO_REF" https://github.com/mono/mono.git "$MONO_REF"
+mkdir -p "$build"
+if [ ! -f "$tarball" ]; then
+  curl -fL -o "$tarball" https://github.com/mono/mono/archive/refs/tags/mono-6.12.0.199.tar.gz
+fi
+if [ ! -d "$src" ]; then
+  tar xzf "$tarball" -C "$build"
 fi
 
-cd "$MONO_REF"
-./autogen.sh \
-  --prefix="$PREFIX" \
-  --enable-minimal=jit \
-  --enable-interpreter \
-  --disable-boehm \
-  --disable-large-tests
+cd "$src"
+if [ ! -f configure ]; then
+  ./autogen.sh --prefix="$build/out" \
+    --enable-minimal=jit --enable-interpreter \
+    --disable-boehm --disable-btls --disable-large-tests --disable-nls
+else
+  ./configure --prefix="$build/out" \
+    --enable-minimal=jit --enable-interpreter \
+    --disable-boehm --disable-btls --disable-large-tests --disable-nls
+fi
 
-make -j"$(nproc)"
-make install
+# Apply ARM64 interpreter trampoline patches (idempotent via check)
+if ! grep -q 'WPR-HarmonyOS' mono/mini/tramp-arm64.c; then
+  patch -p1 < "$root/patches/mono-6.12-tramp-arm64-nojit.patch"
+  patch -p1 < "$root/patches/mono-6.12-mini-arm64-nojit.patch"
+fi
 
-echo "=== installed libs ==="
-find "$PREFIX/lib" -name 'libmono*.so*' | head -30
-echo "=== strace RWX check (must be 0 anonymous RWX) ==="
-"$PREFIX/bin/mono" --interpreter --version >/dev/null
-strace -f -e trace=mmap,mprotect "$PREFIX/bin/mono" --interpreter --version 2>&1 \
-  | grep -c 'mmap(NULL.*PROT_EXEC\|mprotect.*PROT_EXEC' || true
+make -C mono/mini -j3 mono-sgen
+
+echo "=== runtime check ==="
+"$root/tools/verify_no_rwx.sh" "$src/mono/mini/mono-sgen" --version
+echo "=== IL execution check (currently expected FAIL: 1 RWX) ==="
+"$root/tools/build_probe_assembly.sh"
+tmp=$(mktemp -d)
+cp "$root/hap/entry/src/main/resources/rawfile/probe.dll" "$tmp/"
+printf 'class T { static void Main() { System.Console.WriteLine(Probe.Entry.Run()); } }\n' > "$tmp/T.cs"
+mcs -r:"$tmp/probe.dll" -out:"$tmp/T.exe" "$tmp/T.cs"
+"$root/tools/verify_no_rwx.sh" "$src/mono/mini/mono-sgen" --interpreter "$tmp/T.exe" || true
+rm -rf "$tmp"
