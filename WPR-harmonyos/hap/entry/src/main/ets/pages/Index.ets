@@ -3,9 +3,10 @@ import fs from '@ohos.file.fs';
 import zlib from '@ohos.zlib';
 import picker from '@ohos.file.picker';
 
-const APP_VERSION = '0.0.19';
+const APP_VERSION = '0.0.20';
 const FNA_RUNTIME_ZIP = 'fna_runtime.zip';
-const FNA_RUNTIME_REV = '0.0.19';
+const SAMPLE_XAP = 'sample_touchtaprandombal.xap';
+const FNA_RUNTIME_REV = '0.0.20';
 const FNA_DIR_NAME = 'fna';
 
 function stageRawFile(name: string, destName?: string): string {
@@ -350,6 +351,47 @@ struct Index {
     }
   }
 
+  // Public XNA sample: TouchTapRandomBall from the O'Reilly
+  // "Windows Phone 7 XNA Cookbook" example repository. It exercises a real
+  // WP7 XNA XAP (split XNA assembly references, XNB content, SpriteBatch,
+  // SpriteFont, TouchPanel and GamePad polling).
+  private async runSampleXap(): Promise<void> {
+    resetWprRunLogs();
+    appendStageLog('=== runSampleXap (TouchTapRandomBall) ===');
+    if (!this.surfaceReady()) {
+      this.stageStatus = 'Surface not ready yet';
+      return;
+    }
+    try {
+      this.stageStatus = 'Extracting public XNA sample...';
+      const ctx = getContext();
+      const zipPath = stageRawFile(SAMPLE_XAP);
+      const stage = `${ctx.filesDir}/xap_stage`;
+      removeDirIfExists(stage);
+      fs.mkdirSync(stage);
+      await zlib.decompressFile(zipPath, stage);
+
+      this.stageStatus = 'Staging runtime...';
+      await stageFnaRuntime();
+      const runtimeDll: string = `${ctx.filesDir}/${FNA_DIR_NAME}/WPR.dll`;
+      this.touchEventLogged = false;
+      this.touchStatus = 'touch: waiting (press during game)';
+      this.stageStatus = 'Installing public XNA sample...';
+      this.report = wprinterp.runXap(
+        runtimeDll,
+        this.controller.surfaceId,
+        this.controller.surfaceWidth,
+        this.controller.surfaceHeight,
+        ctx.filesDir,
+        stage
+      );
+      appendStageLog(`runXap(sample) returned: ${this.report}`);
+    } catch (err) {
+      this.stageStatus = `sample failed: ${JSON.stringify(err)}`;
+      appendStageLog(`runSampleXap failed: ${JSON.stringify(err)}`);
+    }
+  }
+
   private async runSelfTest(): Promise<void> {
     resetWprRunLogs();
     try {
@@ -506,6 +548,15 @@ struct Index {
           .margin({ bottom: 6 })
           .onClick(() => {
             this.runBuiltinTestXap();
+          })
+
+        Button('Run public XNA sample')
+          .width('60%')
+          .height(32)
+          .fontSize(12)
+          .margin({ bottom: 6 })
+          .onClick(() => {
+            this.runSampleXap();
           })
 
         Button('WPR file self-test')

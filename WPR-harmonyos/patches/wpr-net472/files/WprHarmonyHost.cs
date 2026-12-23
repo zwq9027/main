@@ -136,6 +136,110 @@ namespace WPR
             }
         }
 
+        private static string GetRelativeToRoot(string root, string fullPath)
+        {
+            string r = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (fullPath.StartsWith(r, StringComparison.Ordinal))
+            {
+                return fullPath.Substring(r.Length).TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            }
+            return Path.GetFileName(fullPath);
+        }
+
+        private static void MoveDirectoryContents(string source, string target)
+        {
+            Directory.CreateDirectory(target);
+            foreach (string file in Directory.GetFiles(source))
+            {
+                string dest = Path.Combine(target, Path.GetFileName(file));
+                if (File.Exists(dest))
+                {
+                    File.Delete(dest);
+                }
+                File.Move(file, dest);
+            }
+            foreach (string sub in Directory.GetDirectories(source))
+            {
+                MoveDirectoryContents(sub, Path.Combine(target, Path.GetFileName(sub)));
+            }
+        }
+
+        private static int NormalizeDirectory(string root, string dir, int depth)
+        {
+            if (depth > 64)
+            {
+                return 0;
+            }
+            int moved = 0;
+            string[] entries;
+            try
+            {
+                entries = Directory.GetFileSystemEntries(dir);
+            }
+            catch
+            {
+                return 0;
+            }
+            foreach (string entry in entries)
+            {
+                string name = Path.GetFileName(entry);
+                bool isDir = Directory.Exists(entry);
+                if (name.Contains("\\"))
+                {
+                    string rel = GetRelativeToRoot(root, entry);
+                    string targetRel = rel.Replace('\\', '/');
+                    string target = Path.Combine(root, targetRel);
+                    try
+                    {
+                        if (isDir)
+                        {
+                            if (Directory.Exists(target))
+                            {
+                                MoveDirectoryContents(entry, target);
+                                Directory.Delete(entry, true);
+                            }
+                            else
+                            {
+                                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                                Directory.Move(entry, target);
+                            }
+                        }
+                        else
+                        {
+                            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                            if (File.Exists(target))
+                            {
+                                File.Delete(target);
+                            }
+                            File.Move(entry, target);
+                        }
+                        moved++;
+                    }
+                    catch
+                    {
+                    }
+                    if (Directory.Exists(target))
+                    {
+                        moved += NormalizeDirectory(root, target, depth + 1);
+                    }
+                }
+                else if (isDir)
+                {
+                    moved += NormalizeDirectory(root, entry, depth + 1);
+                }
+            }
+            return moved;
+        }
+
+        private static void NormalizeBackslashPaths(string root)
+        {
+            int moved = NormalizeDirectory(root, root, 0);
+            if (moved > 0)
+            {
+                Log("INSTALL normalized " + moved + " backslash path entries");
+            }
+        }
+
         private static string FindAppRoot(string extractedDir)
         {
             string? wm = FindFileCaseInsensitive(extractedDir, "WMAppManifest.xml", SearchOption.TopDirectoryOnly);
@@ -509,6 +613,7 @@ namespace WPR
         private static bool InstallFromExtractedDirectory(string extractedDir, out WprHarmonyAppInfo info)
         {
             info = new WprHarmonyAppInfo();
+            NormalizeBackslashPaths(extractedDir);
             string appRoot = FindAppRoot(extractedDir);
             string error;
             if (!string.Equals(appRoot, extractedDir, StringComparison.Ordinal))
