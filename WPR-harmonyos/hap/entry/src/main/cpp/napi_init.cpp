@@ -71,6 +71,7 @@ typedef void (*MonoSetAssembliesPathFn)(const char*);
 typedef void* (*MonoObjectToStringFn)(void*, void**);
 typedef char* (*MonoStringToUtf8Fn)(void*);
 typedef void (*MonoFreeFn)(void*);
+typedef void* (*MonoThreadAttachFn)(void*);
 typedef int (*SDLSetHintFn)(const char*, const char*);
 typedef int (*SDLInitFn)(unsigned int);
 typedef int (*SDLTouchAddFn)(long long, int, const char*);
@@ -93,6 +94,8 @@ static MonoSetAssembliesPathFn g_set_assemblies_path = nullptr;
 static MonoObjectToStringFn g_object_to_string = nullptr;
 static MonoStringToUtf8Fn g_string_to_utf8 = nullptr;
 static MonoFreeFn g_mono_free = nullptr;
+static MonoThreadAttachFn g_thread_attach = nullptr;
+static thread_local bool g_mono_thread_attached = false;
 
 static std::mutex g_monoInitMutex;
 static std::string g_assemblyPaths;
@@ -335,6 +338,16 @@ static bool ensureMonoInitialized(const char* assemblyPath, std::string& error) 
                                fnaDir + ":" + fnaDir + "/Facades";
 
     if (g_mono_domain) {
+        // Mono was initialized by another native thread (for example the ArkTS
+        // UI thread calling listGames at startup). Any other pthread that wants
+        // to open assemblies or invoke managed code must be attached first;
+        // otherwise Mono asserts in mono_thread_info_current and aborts when
+        // the WPR worker thread starts.
+        if (!g_mono_thread_attached && g_thread_attach) {
+            g_thread_attach(g_mono_domain);
+            g_mono_thread_attached = true;
+            appendNativeLog("Mono thread attached to runtime");
+        }
         if (g_set_assemblies_path && g_assemblyPaths != assemblyPaths) {
             g_set_assemblies_path(assemblyPaths.c_str());
             g_assemblyPaths = assemblyPaths;
@@ -361,9 +374,11 @@ static bool ensureMonoInitialized(const char* assemblyPath, std::string& error) 
     auto object_to_string = reinterpret_cast<MonoObjectToStringFn>(dlsym(handle, "mono_object_to_string"));
     auto string_to_utf8 = reinterpret_cast<MonoStringToUtf8Fn>(dlsym(handle, "mono_string_to_utf8"));
     auto mono_free = reinterpret_cast<MonoFreeFn>(dlsym(handle, "mono_free"));
+    auto thread_attach = reinterpret_cast<MonoThreadAttachFn>(dlsym(handle, "mono_thread_attach"));
 
     if (!init_version || !assembly_open || !get_image || !class_from_name ||
-        !get_method || !runtime_invoke || !unbox || !set_aot_mode || !set_assemblies_path) {
+        !get_method || !runtime_invoke || !unbox || !set_aot_mode || !set_assemblies_path ||
+        !thread_attach) {
         dlclose(handle);
         error = "required Mono C API symbols missing";
         return false;
@@ -409,6 +424,10 @@ static bool ensureMonoInitialized(const char* assemblyPath, std::string& error) 
     g_object_to_string = object_to_string;
     g_string_to_utf8 = string_to_utf8;
     g_mono_free = mono_free;
+    g_thread_attach = thread_attach;
+    // mono_jit_init_version attaches the initializing thread. Other threads
+    // come through the early-return path above and are attached there.
+    g_mono_thread_attached = true;
     // NOTE: do not call mono_domain_set_config here. In this AOT+interp
     // runtime the call crashes inside ensureMonoInitialized. FNA's
     // GetBaseDirectory fallback handles AppDomain.BaseDirectory == null.
