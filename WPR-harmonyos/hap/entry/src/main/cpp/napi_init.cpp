@@ -1,3 +1,7 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE 1
+#endif
+
 // Minimal HarmonyOS native probe for the WPR -> HarmonyOS port.
 //
 // Goal: determine on real HarmonyOS 7.0 hardware whether a dlopen'd
@@ -22,6 +26,11 @@
 #include <unistd.h>
 #include <mutex>
 #include <thread>
+#include <signal.h>
+#include <ucontext.h>
+#include <execinfo.h>
+#include <fcntl.h>
+#include <cstdint>
 
 namespace {
 
@@ -109,6 +118,13 @@ static SDLSendTouchMotionFn g_sdl_send_touch_motion = nullptr;
 static SDLWasInitFn g_sdl_was_init = nullptr;
 static bool g_sdl_touch_added = false;
 
+// Diagnostic build: capture stdout/stderr (Mono/FNA errors) and fatal native
+// signals. The crash handler only uses async-safe-ish raw syscalls plus
+// dladdr/backtrace, and always re-raises so the OS still terminates/reports it.
+static int g_crashFd = -1;
+static volatile sig_atomic_t g_inCrash = 0;
+alignas(16) static char g_altStack[64 * 1024];
+
 // Called by FnaProbe over P/Invoke. Managed File I/O needs System.Native,
 // which the minimal runtime does not provide yet; this writer uses the
 // working C++ file path instead.
@@ -146,6 +162,143 @@ static void appendNativeLog(const std::string& line) {
         f << line << "\n";
         f.flush();
     }
+}
+
+static void writeAllFd(int fd, const char* data, size_t len) {
+    if (fd < 0 || data == nullptr) {
+        return;
+    }
+    while (len > 0) {
+        ssize_t n = write(fd, data, len);
+        if (n <= 0) {
+            break;
+        }
+        data += n;
+        len -= static_cast<size_t>(n);
+    }
+}
+
+static void logCrashAddress(int fd, const char* label, uintptr_t addr) {
+    char buf[1024];
+    Dl_info info;
+    int n;
+    if (addr != 0 && dladdr(reinterpret_cast<void*>(addr), &info) != 0 && info.dli_fname != nullptr) {
+        unsigned long offset = static_cast<unsigned long>(addr - reinterpret_cast<uintptr_t>(info.dli_fbase));
+        n = snprintf(buf, sizeof(buf), "%s=%p %s+0x%lx\n", label, reinterpret_cast<void*>(addr), info.dli_fname, offset);
+    } else {
+        n = snprintf(buf, sizeof(buf), "%s=%p (no module)\n", label, reinterpret_cast<void*>(addr));
+    }
+    if (n > 0) {
+        writeAllFd(fd, buf, static_cast<size_t>(n));
+        writeAllFd(STDERR_FILENO, buf, static_cast<size_t>(n));
+    }
+}
+
+static void crashSignalHandler(int sig, siginfo_t* info, void* context) {
+    if (g_inCrash) {
+        _exit(128 + sig);
+    }
+    g_inCrash = 1;
+    int fd = g_crashFd;
+    unsigned long pc = 0;
+    unsigned long lr = 0;
+    unsigned long sp = 0;
+    unsigned long fault = 0;
+    if (context != nullptr) {
+        ucontext_t* uc = reinterpret_cast<ucontext_t*>(context);
+        pc = static_cast<unsigned long>(uc->uc_mcontext.pc);
+        lr = static_cast<unsigned long>(uc->uc_mcontext.regs[30]);
+        sp = static_cast<unsigned long>(uc->uc_mcontext.sp);
+        fault = static_cast<unsigned long>(uc->uc_mcontext.fault_address);
+    }
+    if (info != nullptr) {
+        fault = reinterpret_cast<unsigned long>(info->si_addr);
+    }
+    char header[512];
+    int n = snprintf(header, sizeof(header),
+                     "\n=== CRASH signal=%d code=%d fault=%p pc=%p lr=%p sp=%p ===\n",
+                     sig, info != nullptr ? info->si_code : 0,
+                     reinterpret_cast<void*>(fault), reinterpret_cast<void*>(pc),
+                     reinterpret_cast<void*>(lr), reinterpret_cast<void*>(sp));
+    if (n > 0) {
+        writeAllFd(fd, header, static_cast<size_t>(n));
+        writeAllFd(STDERR_FILENO, header, static_cast<size_t>(n));
+    }
+    logCrashAddress(fd, "pc", static_cast<uintptr_t>(pc));
+    logCrashAddress(fd, "lr", static_cast<uintptr_t>(lr));
+    if (fd >= 0) {
+        fsync(fd);
+    }
+
+    void* frames[64];
+    int count = backtrace(frames, 64);
+    char line[512];
+    for (int i = 0; i < count; ++i) {
+        uintptr_t addr = reinterpret_cast<uintptr_t>(frames[i]);
+        Dl_info info2;
+        if (addr != 0 && dladdr(reinterpret_cast<void*>(addr), &info2) != 0 && info2.dli_fname != nullptr) {
+            unsigned long offset = static_cast<unsigned long>(addr - reinterpret_cast<uintptr_t>(info2.dli_fbase));
+            n = snprintf(line, sizeof(line), "#%d %p %s+0x%lx\n", i, reinterpret_cast<void*>(addr), info2.dli_fname, offset);
+        } else {
+            n = snprintf(line, sizeof(line), "#%d %p\n", i, reinterpret_cast<void*>(addr));
+        }
+        if (n > 0) {
+            writeAllFd(fd, line, static_cast<size_t>(n));
+            writeAllFd(STDERR_FILENO, line, static_cast<size_t>(n));
+        }
+    }
+    if (fd >= 0) {
+        fsync(fd);
+    }
+
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = SIG_DFL;
+    sigemptyset(&sa.sa_mask);
+    sigaction(sig, &sa, nullptr);
+    raise(sig);
+    _exit(128 + sig);
+}
+
+static void installCrashHandlers() {
+    static bool installed = false;
+    if (installed) {
+        return;
+    }
+    installed = true;
+    stack_t ss;
+    memset(&ss, 0, sizeof(ss));
+    ss.ss_sp = g_altStack;
+    ss.ss_size = sizeof(g_altStack);
+    ss.ss_flags = 0;
+    sigaltstack(&ss, nullptr);
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = crashSignalHandler;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sigemptyset(&sa.sa_mask);
+    int signals[] = {SIGSEGV, SIGBUS, SIGABRT, SIGFPE, SIGILL, SIGTRAP};
+    for (int s : signals) {
+        sigaction(s, &sa, nullptr);
+    }
+}
+
+static void redirectStdio(const std::string& dataDir) {
+    fflush(nullptr);
+    std::string path = dataDir + "/wpr_stdio.log";
+    int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0666);
+    if (fd < 0) {
+        return;
+    }
+    dup2(fd, STDOUT_FILENO);
+    dup2(fd, STDERR_FILENO);
+    if (fd > STDERR_FILENO) {
+        close(fd);
+    }
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    setvbuf(stderr, nullptr, _IONBF, 0);
+    fprintf(stderr, "\n=== WPR stdio session ===\n");
+    fflush(stderr);
 }
 
 napi_value ProbeRuntime(napi_env env, napi_callback_info info) {
@@ -683,6 +836,16 @@ static std::string startWprSession(bool runXap,
     }
     appendNativeLog("[wpr] " + g_wprStatus);
 
+    // Diagnostic build: truncate the per-run crash file, then redirect the
+    // process stdout/stderr so Mono/FNA/FNA3D errors survive a native crash.
+    if (g_crashFd >= 0) {
+        close(g_crashFd);
+        g_crashFd = -1;
+    }
+    g_crashFd = open((dataDir + "/wpr_crash.log").c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    redirectStdio(dataDir);
+    appendNativeLog("WPR stdio/crash logging enabled");
+
     setenv("WPR_DATA_DIR", dataDir.c_str(), 1);
     setenv("WPR_LOG_FILE", (dataDir + "/wpr_host.log").c_str(), 1);
     if (runXap) {
@@ -841,6 +1004,7 @@ napi_value RunWprSelfTest(napi_env env, napi_callback_info info) {
 }
 
 napi_value Init(napi_env env, napi_value exports) {
+    installCrashHandlers();
     napi_property_descriptor desc[] = {
         {"probeRuntime", nullptr, ProbeRuntime, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"runIlProbe", nullptr, RunIlProbe, nullptr, nullptr, nullptr, napi_default, nullptr},

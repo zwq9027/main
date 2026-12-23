@@ -3,7 +3,7 @@ import fs from '@ohos.file.fs';
 import zlib from '@ohos.zlib';
 import picker from '@ohos.file.picker';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.0.1';
 const FNA_RUNTIME_ZIP = 'fna_runtime.zip';
 const SAMPLE_XAP = 'sample_touchtaprandombal.xap';
 const FNA_RUNTIME_REV = '0.0.20';
@@ -37,6 +37,16 @@ function readLogTail(name: string, maxChars: number): string {
     const ctx = getContext();
     const text = fs.readTextSync(`${ctx.filesDir}/${name}`);
     return text.length > maxChars ? text.substring(text.length - maxChars) : text;
+  } catch (e) {
+    return '(missing)';
+  }
+}
+
+function readLogHead(name: string, maxChars: number): string {
+  try {
+    const ctx = getContext();
+    const text = fs.readTextSync(`${ctx.filesDir}/${name}`);
+    return text.length > maxChars ? text.substring(0, maxChars) : text;
   } catch (e) {
     return '(missing)';
   }
@@ -184,6 +194,11 @@ struct Index {
   private touchEventLogged: boolean = false;
 
   aboutToAppear(): void {
+    const crash = readLogHead('wpr_crash.log', 1800);
+    if (crash !== '(missing)' && crash.length > 0) {
+      const stdio = readLogTail('wpr_stdio.log', 1200);
+      this.report = `--- CRASH LOG ---\n${crash}\n--- STDIO TAIL ---\n${stdio}`;
+    }
     this.timerId = setInterval(() => {
       const wpr: string = wprinterp.getWprStatus();
       this.wprStatus = wpr.length > 400 ? `${wpr.substring(0, 400)}...` : wpr;
@@ -468,13 +483,18 @@ struct Index {
     const stage = stageAll.length > 1200 ? stageAll.substring(stageAll.length - 1200) : stageAll;
     const hostError = findLastError(hostTail);
     const stageError = findLastError(stageAll);
+    const crashAll = readLogHead('wpr_crash.log', 4000);
+    const stdioAll = readLogTail('wpr_stdio.log', 8000);
+    const stdio = stdioAll.length > 2500 ? stdioAll.substring(stdioAll.length - 2500) : stdioAll;
     let prefix = '';
-    if (hostError.length > 0) {
+    if (crashAll !== '(missing)' && crashAll.length > 0) {
+      prefix = `--- CRASH LOG ---\n${crashAll}\n`;
+    } else if (hostError.length > 0) {
       prefix = `--- LAST ERROR ---\n${hostError}\n`;
     } else if (stageError.length > 0) {
       prefix = `--- LAST STAGE ERROR ---\n${stageError}\n`;
     }
-    this.report = `${prefix}--- WPR host ---\n${host}\n--- WPR native ---\n${nativeLog}\n--- stage ---\n${stage}`;
+    this.report = `${prefix}--- WPR host ---\n${host}\n--- WPR native ---\n${nativeLog}\n--- stage ---\n${stage}\n--- stdio ---\n${stdio}`;
   }
 
   private showFnaLog(): void {
@@ -486,7 +506,7 @@ struct Index {
 
   build() {
     Column() {
-      Text(`WPR for HarmonyOS v${APP_VERSION}`)
+      Text(`WPR for HarmonyOS v${APP_VERSION} (diag)`)
         .fontSize(20)
         .fontWeight(FontWeight.Bold)
         .margin({ top: 16, bottom: 8 })
