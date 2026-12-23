@@ -63,10 +63,16 @@ apply_patch "$WPR_DIR/ThirdParty/fna" "$PATCH_DIR/fna-netstandard20.patch"
 apply_patch "$WPR_DIR/ThirdParty/fna" "$PATCH_DIR/fna-ohos-runtime-workarounds.patch"
 apply_patch "$WPR_DIR/ThirdParty/DesktopNotifications" "$PATCH_DIR/desktopnotifications-netstandard20.patch"
 # HarmonyOS host overlay (final versions after the legacy WPR patches).
-# The minimal AOT+interpreter runtime cannot use AppDomain event subscriptions
-# or WPR's EF/SQLite installer, so these files replace/complete the generic ones.
+# The interpreter remoting fix lets AppDomain.AssemblyResolve work again, so the
+# product-folder resolver is restored. WPR's EF/SQLite installer is still not
+# used by this HAP; GamerServices degrades gracefully when its database is absent.
 cp -f "$PATCH_DIR/files/ApplicationLaunch.cs" "$WPR_DIR/Core/WPR/ApplicationLaunch.cs"
 cp -f "$PATCH_DIR/files/WprHarmonyHost.cs" "$WPR_DIR/Core/WPR/WprHarmonyHost.cs"
+mkdir -p "$WPR_DIR/Core/Microsoft.Xna.Framework.GamerServices"
+cp -f "$PATCH_DIR/files/Microsoft.Xna.Framework.GamerServices/SignedInGamer.cs" \
+    "$WPR_DIR/Core/Microsoft.Xna.Framework.GamerServices/SignedInGamer.cs"
+cp -f "$PATCH_DIR/files/Microsoft.Xna.Framework.GamerServices/Gamer.cs" \
+    "$WPR_DIR/Core/Microsoft.Xna.Framework.GamerServices/Gamer.cs"
 
 
 export DOTNET_CLI_TELEMETRY_OPTOUT=1

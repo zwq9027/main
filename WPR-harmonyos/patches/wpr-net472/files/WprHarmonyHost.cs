@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Xml;
+using Microsoft.Xna.Framework.GamerServices;
 using Mono.Cecil;
 using Newtonsoft.Json;
 using WPR.Common;
@@ -741,6 +743,14 @@ namespace WPR
                 };
 
                 Log("LAUNCH begin product=" + info.ProductId + " assembly=" + info.Assembly + " entry=" + info.EntryPoint);
+
+                // WPR.UI normally installs these in ServicesSetup.Start(). This HAP
+                // has no Avalonia UI, so provide headless defaults: dialogs return
+                // the first/default button instead of throwing NullReferenceException
+                // on a GamerServices thread.
+                Guide.ShowMessageBoxFunc = (title, text, buttons, focusButton, icon) => Task.FromResult(0);
+                Guide.ShowInputBoxFunc = (title, description, defaultText) => Task.FromResult<string?>(defaultText);
+
                 // ApplicationLaunch.Start runs the Game on a worker thread and
                 // returns when the game exits. Block this native worker thread
                 // until then; the HAP keeps its UI thread and surface alive.

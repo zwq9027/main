@@ -3,10 +3,10 @@ import fs from '@ohos.file.fs';
 import zlib from '@ohos.zlib';
 import picker from '@ohos.file.picker';
 
-const APP_VERSION = '1.0.1';
+const APP_VERSION = '1.0.2';
 const FNA_RUNTIME_ZIP = 'fna_runtime.zip';
 const SAMPLE_XAP = 'sample_touchtaprandombal.xap';
-const FNA_RUNTIME_REV = '0.0.20';
+const FNA_RUNTIME_REV = '1.0.2';
 const FNA_DIR_NAME = 'fna';
 
 function stageRawFile(name: string, destName?: string): string {
@@ -198,6 +198,13 @@ struct Index {
     if (crash !== '(missing)' && crash.length > 0) {
       const stdio = readLogTail('wpr_stdio.log', 1200);
       this.report = `--- CRASH LOG ---\n${crash}\n--- STDIO TAIL ---\n${stdio}`;
+    } else {
+      // Background-thread managed exceptions terminate the process without a
+      // native signal; surface the end of the captured stderr on restart.
+      const stdio = readLogTail('wpr_stdio.log', 1800);
+      if (stdio !== '(missing)' && stdio.length > 0) {
+        this.report = `--- STDIO TAIL ---\n${stdio}`;
+      }
     }
     this.timerId = setInterval(() => {
       const wpr: string = wprinterp.getWprStatus();

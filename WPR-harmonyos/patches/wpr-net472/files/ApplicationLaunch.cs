@@ -30,11 +30,29 @@ namespace WPR
                 return loadContext.LoadFromAssemblyPath(Path.Combine(CurrentProductFolder, name.Name + ".dll"));
             };
 #else
-            // OHOS AOT+interp: subscribing to AppDomain.AssemblyResolve crashes in
-            // System.AppDomain::add_AssemblyResolve under the minimal Mono 6.12
-            // interpreter (the same issue FNA worked around for its AppDomain
-            // events). Product-folder dependencies are resolved through Mono's
-            // Assembly.LoadFrom context and the host assembly search path.
+            // The remoting/interpreter bug that crashed AppDomain events is fixed
+            // in our Mono runtime, so restore the product-folder resolver. FNA's
+            // ContentTypeReaderManager calls Type.GetType from FNA's context for
+            // custom XNB types (e.g. ReflectiveReader<iBM_Data.WorldData>); those
+            // dependencies live in the per-game product folder, not the runtime
+            // folder. Without this, custom content loading fails on a background
+            // thread and the game process is terminated.
+            AppDomain.CurrentDomain.AssemblyResolve += (sender, args) =>
+            {
+                try
+                {
+                    AssemblyName name = new AssemblyName(args.Name);
+                    string path = Path.Combine(CurrentProductFolder, name.Name + ".dll");
+                    if (File.Exists(path))
+                    {
+                        return Assembly.LoadFrom(path);
+                    }
+                }
+                catch
+                {
+                }
+                return null;
+            };
 #endif
         }
 
