@@ -2,12 +2,26 @@ import wprinterp from 'libwprinterp.so';
 import fs from '@ohos.file.fs';
 import zlib from '@ohos.zlib';
 import picker from '@ohos.file.picker';
+import image from '@ohos.multimedia.image';
+import pasteboard from '@ohos.pasteboard';
 
-const APP_VERSION = '1.0.2';
+const APP_VERSION = '1.1.0';
 const FNA_RUNTIME_ZIP = 'fna_runtime.zip';
-const SAMPLE_XAP = 'sample_touchtaprandombal.xap';
-const FNA_RUNTIME_REV = '1.0.2';
+const FNA_RUNTIME_REV = '1.1.0';
 const FNA_DIR_NAME = 'fna';
+
+interface GameInfo {
+  ProductId: string;
+  Assembly: string;
+  EntryPoint: string;
+  Name: string;
+  Author: string;
+  Publisher: string;
+  Version: string;
+  Description: string;
+  IconPath: string;
+  IconFile: string;
+}
 
 function stageRawFile(name: string, destName?: string): string {
   const ctx = getContext();
@@ -69,12 +83,6 @@ function resetWprRunLogs(): void {
   truncateLog('fna_stage.log');
 }
 
-function resetFnaRunLogs(): void {
-  truncateLog('fna_managed.log');
-  truncateLog('fna_native.log');
-  truncateLog('fna_stage.log');
-}
-
 function findLastError(log: string): string {
   const lines: string[] = log.split('\n');
   for (let i = lines.length - 1; i >= 0; i--) {
@@ -94,6 +102,41 @@ function findLastError(log: string): string {
     }
   }
   return '';
+}
+
+// Find the top of the last managed/native failure in the captured stderr.
+// The tail of a Mono crash only contains the ThreadPool frames; the exception
+// type and message (what we actually need to debug a game) sit earlier.
+function findFailureText(stdio: string): string {
+  const lower: string = stdio.toLowerCase();
+  const markers: string[] = [
+    'unhandled exception',
+    'fatal unhandled exception',
+    'assertion at',
+  ];
+  for (let m = 0; m < markers.length; m++) {
+    const idx: number = lower.lastIndexOf(markers[m]);
+    if (idx >= 0) {
+      return stdio.substring(idx, Math.min(stdio.length, idx + 12000));
+    }
+  }
+  const sigIdx: number = lower.lastIndexOf('got a sigabrt');
+  if (sigIdx >= 0) {
+    return stdio.substring(Math.max(0, sigIdx - 6000), Math.min(stdio.length, sigIdx + 6000));
+  }
+  const exIdx: number = stdio.lastIndexOf('Exception');
+  if (exIdx >= 0) {
+    return stdio.substring(Math.max(0, exIdx - 300), Math.min(stdio.length, exIdx + 9000));
+  }
+  return '';
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise<void>((resolve) => {
+    setTimeout(() => {
+      resolve();
+    }, ms);
+  });
 }
 
 async function stageFnaRuntime(): Promise<string> {
@@ -179,45 +222,74 @@ class FnaSurfaceController extends XComponentController {
   }
 }
 
+@Component
+struct GameIcon {
+  @Prop iconFile: string = '';
+  @State pixel: image.PixelMap | undefined = undefined;
+
+  aboutToAppear(): void {
+    this.loadIcon();
+  }
+
+  private async loadIcon(): Promise<void> {
+    if (!this.iconFile) {
+      return;
+    }
+    try {
+      const file = fs.openSync(this.iconFile, fs.OpenMode.READ_ONLY);
+      const source: image.ImageSource = image.createImageSource(file.fd);
+      const pixel: image.PixelMap = await source.createPixelMap();
+      this.pixel = pixel;
+      fs.closeSync(file);
+    } catch (e) {
+      // Use the placeholder icon.
+    }
+  }
+
+  build() {
+    if (this.pixel !== undefined) {
+      Image(this.pixel)
+        .width(64)
+        .height(64)
+        .objectFit(ImageFit.Cover)
+        .borderRadius(14)
+    } else {
+      Image($r('app.media.game_placeholder'))
+        .width(64)
+        .height(64)
+        .objectFit(ImageFit.Cover)
+        .borderRadius(14)
+    }
+  }
+}
+
 @Entry
 @Component
 struct Index {
-  @State report: string = 'Choose a WP7/8 XAP to install and run.';
-  @State stageStatus: string = '';
-  @State fnaStatus: string = 'FNA not started';
-  @State wprStatus: string = 'WPR not started';
-  @State touchStatus: string = 'touch: no event yet';
+  @State games: GameInfo[] = [];
+  @State page: string = 'library';
+  @State loadingGames: boolean = true;
+  @State importing: boolean = false;
+  @State importingMessage: string = '';
+  @State statusMessage: string = '';
+  @State logsText: string = '';
+  @State logsTitle: string = '运行日志';
+  @State copyMessage: string = '';
+  @State hasFailure: boolean = false;
+  @State loadingGame: boolean = false;
+
   private controller: FnaSurfaceController = new FnaSurfaceController();
   private timerId: number = -1;
   private touchWidth: number = 0;
   private touchHeight: number = 0;
   private touchEventLogged: boolean = false;
+  private touchStatus: string = 'touch: no event yet';
 
   aboutToAppear(): void {
-    const crash = readLogHead('wpr_crash.log', 1800);
-    if (crash !== '(missing)' && crash.length > 0) {
-      const stdio = readLogTail('wpr_stdio.log', 1200);
-      this.report = `--- CRASH LOG ---\n${crash}\n--- STDIO TAIL ---\n${stdio}`;
-    } else {
-      // Background-thread managed exceptions terminate the process without a
-      // native signal; surface the end of the captured stderr on restart.
-      const stdio = readLogTail('wpr_stdio.log', 1800);
-      if (stdio !== '(missing)' && stdio.length > 0) {
-        this.report = `--- STDIO TAIL ---\n${stdio}`;
-      }
-    }
     this.timerId = setInterval(() => {
-      const wpr: string = wprinterp.getWprStatus();
-      this.wprStatus = wpr.length > 400 ? `${wpr.substring(0, 400)}...` : wpr;
-      const fna: string = wprinterp.getFnaStatus();
-      this.fnaStatus = fna.length > 400 ? `${fna.substring(0, 400)}...` : fna;
-      if (wpr.startsWith('WPR exited') &&
-          (this.stageStatus.startsWith('Installing') ||
-           this.stageStatus.startsWith('Starting') ||
-           this.stageStatus.startsWith('Staging'))) {
-        this.stageStatus = 'WPR run finished';
-      }
+      this.pollStatus();
     }, 1000);
+    this.initialize();
   }
 
   aboutToDisappear(): void {
@@ -227,210 +299,244 @@ struct Index {
     }
   }
 
+  private async initialize(): Promise<void> {
+    this.loadingGames = true;
+    try {
+      await stageFnaRuntime();
+    } catch (err) {
+      this.statusMessage = `运行环境初始化失败：${JSON.stringify(err)}`;
+      appendStageLog(`runtime init failed: ${JSON.stringify(err)}`);
+    }
+    await this.refreshGames();
+    this.checkLastFailure();
+  }
+
   private surfaceReady(): boolean {
     return this.controller.surfaceId !== '' && this.controller.surfaceWidth > 0 && this.controller.surfaceHeight > 0;
   }
 
-  private async startFna(): Promise<void> {
-    resetFnaRunLogs();
-    appendStageLog(`=== startFna ${new Date().toISOString()} ===`);
-    if (!this.surfaceReady()) {
-      this.stageStatus = 'FNA surface not ready yet';
-      appendStageLog('surface not ready');
-      return;
-    }
-
-    appendStageLog(`surface=${this.controller.surfaceId} size=${this.controller.surfaceWidth}x${this.controller.surfaceHeight}`);
-    this.stageStatus = 'FNA staging runtime (zip extract)...';
+  private checkLastFailure(): void {
     try {
-      const assembly = await stageFnaRuntime();
-      this.stageStatus = 'FNA starting...';
-      this.report = wprinterp.runFna(
-        this.controller.surfaceId,
-        this.controller.surfaceWidth,
-        this.controller.surfaceHeight,
-        assembly
-      );
-      appendStageLog(`runFna returned: ${this.report}`);
-    } catch (err) {
-      this.stageStatus = `FNA staging failed: ${JSON.stringify(err)}`;
-      appendStageLog(`stage failed: ${JSON.stringify(err)}`);
+      const stdio = readLogTail('wpr_stdio.log', 300000);
+      const crash = readLogTail('wpr_crash.log', 16000);
+      const failure = findFailureText(stdio);
+      this.hasFailure = failure.length > 0 || (crash !== '(missing)' && crash.trim().length > 0);
+    } catch (e) {
+      this.hasFailure = false;
     }
   }
 
-  private async chooseXapAndRun(): Promise<void> {
-    resetWprRunLogs();
-    appendStageLog('=== chooseXapAndRun ===');
-    if (!this.surfaceReady()) {
-      this.stageStatus = 'Surface not ready yet';
+  private async refreshGames(): Promise<void> {
+    if (this.importing || this.page === 'game') {
       return;
     }
+    this.loadingGames = true;
+    try {
+      await stageFnaRuntime();
+      const ctx = getContext();
+      const runtimeDll: string = `${ctx.filesDir}/${FNA_DIR_NAME}/WPR.dll`;
+      const json: string = wprinterp.listGames(runtimeDll, ctx.filesDir);
+      if (json && json.length > 2) {
+        this.games = JSON.parse(json) as GameInfo[];
+      } else {
+        this.games = [];
+      }
+    } catch (err) {
+      this.games = [];
+      this.statusMessage = `读取游戏列表失败：${JSON.stringify(err)}`;
+      appendStageLog(`listGames failed: ${JSON.stringify(err)}`);
+    } finally {
+      this.loadingGames = false;
+    }
+  }
 
+  private pollStatus(): void {
+    let status: string = '';
+    try {
+      status = wprinterp.getWprStatus();
+    } catch (e) {
+      return;
+    }
+    if (this.page !== 'game') {
+      return;
+    }
+    if (this.loadingGame && (status.startsWith('WPR running') ||
+        status.startsWith('WPR exited') ||
+        status.startsWith('WPR init failed') ||
+        status.startsWith('WPR mono_assembly_open failed') ||
+        status.startsWith('WPR method returned null') ||
+        status.startsWith('WPR WprHarmonyHost.') ||
+        status.startsWith('WPR managed exception'))) {
+      this.loadingGame = false;
+    }
+    if (status.startsWith('WPR exited') ||
+        status.startsWith('WPR init failed') ||
+        status.startsWith('WPR mono_assembly_open failed') ||
+        status.startsWith('WPR method returned null') ||
+        status.startsWith('WPR WprHarmonyHost.') ||
+        status.startsWith('WPR managed exception')) {
+      this.finishGame(status);
+    }
+  }
+
+  private finishGame(status: string): void {
+    this.page = 'library';
+    this.loadingGame = false;
+    this.touchEventLogged = false;
+    if (status.startsWith('WPR exited, result=')) {
+      const code: number = Number(status.substring('WPR exited, result='.length));
+      if (code !== 0) {
+        this.hasFailure = true;
+        this.statusMessage = `游戏异常退出（result=${code}）`;
+      }
+    } else {
+      this.hasFailure = true;
+      this.statusMessage = `启动失败：${status}`;
+    }
+    this.refreshGames();
+  }
+
+  private async runGame(game: GameInfo): Promise<void> {
+    if (this.importing || this.page === 'game') {
+      return;
+    }
+    if (!this.surfaceReady()) {
+      this.statusMessage = '游戏画面还没有准备好，请稍后再试';
+      return;
+    }
+    try {
+      await stageFnaRuntime();
+      const ctx = getContext();
+      const runtimeDll: string = `${ctx.filesDir}/${FNA_DIR_NAME}/WPR.dll`;
+      resetWprRunLogs();
+      this.hasFailure = false;
+      this.statusMessage = '';
+      this.touchEventLogged = false;
+      this.loadingGame = true;
+      this.page = 'game';
+      const result: string = wprinterp.runWpr(
+        runtimeDll,
+        this.controller.surfaceId,
+        this.controller.surfaceWidth,
+        this.controller.surfaceHeight,
+        ctx.filesDir,
+        game.ProductId
+      );
+      appendStageLog(`runWpr(${game.ProductId}) returned: ${result}`);
+      if (result.indexOf('start requested') < 0) {
+        this.page = 'library';
+        this.loadingGame = false;
+        this.statusMessage = `无法启动：${result}`;
+      }
+    } catch (err) {
+      this.page = 'library';
+      this.loadingGame = false;
+      this.statusMessage = `启动失败：${JSON.stringify(err)}`;
+    }
+  }
+
+  private async waitForInstall(): Promise<string> {
+    for (let i = 0; i < 360; i++) {
+      const status: string = wprinterp.getWprStatus();
+      if (status.startsWith('WPR install finished') ||
+          status.startsWith('WPR init failed') ||
+          status.startsWith('WPR mono_assembly_open failed') ||
+          status.startsWith('WPR method returned null') ||
+          status.startsWith('WPR WprHarmonyHost.') ||
+          status.startsWith('WPR managed exception')) {
+        return status;
+      }
+      await sleep(500);
+    }
+    return 'timeout';
+  }
+
+  private async importXap(): Promise<void> {
+    if (this.importing || this.page === 'game') {
+      return;
+    }
     try {
       const options: picker.DocumentSelectOptions = new picker.DocumentSelectOptions();
       options.maxSelectNumber = 1;
       const documentPicker: picker.DocumentViewPicker = new picker.DocumentViewPicker(getContext());
       const uris: string[] = await documentPicker.select(options);
       if (!uris || uris.length === 0) {
-        this.stageStatus = 'No XAP selected';
         return;
       }
-
-      appendStageLog(`picked uri: ${uris[0]}`);
-      this.stageStatus = 'Copying and extracting XAP...';
+      this.importing = true;
+      this.importingMessage = '正在准备运行环境…';
+      this.statusMessage = '';
+      await stageFnaRuntime();
+      this.importingMessage = '正在解压 XAP…';
       const xapDir: string = await extractXap(uris[0]);
-      appendStageLog(`xap extracted: ${xapDir}`);
-
-      this.stageStatus = 'Staging runtime...';
-      await stageFnaRuntime();
-
       const ctx = getContext();
       const runtimeDll: string = `${ctx.filesDir}/${FNA_DIR_NAME}/WPR.dll`;
-      this.touchEventLogged = false;
-      this.touchStatus = 'touch: waiting (press during game)';
-      this.stageStatus = 'Installing XAP (patching DLLs)...';
-      this.report = wprinterp.runXap(
-        runtimeDll,
-        this.controller.surfaceId,
-        this.controller.surfaceWidth,
-        this.controller.surfaceHeight,
-        ctx.filesDir,
-        xapDir
-      );
-      appendStageLog(`runXap returned: ${this.report}`);
+      this.importingMessage = '正在安装并修补游戏…';
+      const started: string = wprinterp.installXap(runtimeDll, ctx.filesDir, xapDir);
+      appendStageLog(`installXap returned: ${started}`);
+      if (started.indexOf('started') < 0) {
+        this.importing = false;
+        this.statusMessage = `导入失败：${started}`;
+        return;
+      }
+      const finalStatus: string = await this.waitForInstall();
+      this.importing = false;
+      if (finalStatus === 'WPR install finished, result=0') {
+        this.statusMessage = '导入完成，点击游戏列表中的“运行”开始游戏';
+        await this.refreshGames();
+      } else if (finalStatus.startsWith('WPR install finished')) {
+        this.hasFailure = true;
+        this.statusMessage = `导入失败（${finalStatus}）`;
+      } else {
+        this.hasFailure = true;
+        this.statusMessage = `导入失败：${finalStatus}`;
+      }
     } catch (err) {
-      this.stageStatus = `XAP failed: ${JSON.stringify(err)}`;
-      appendStageLog(`chooseXapAndRun failed: ${JSON.stringify(err)}`);
+      this.importing = false;
+      this.statusMessage = `导入失败：${JSON.stringify(err)}`;
+      appendStageLog(`import failed: ${JSON.stringify(err)}`);
     }
   }
 
-  private async runLastGame(): Promise<void> {
-    resetWprRunLogs();
-    appendStageLog('=== runLastGame ===');
-    if (!this.surfaceReady()) {
-      this.stageStatus = 'Surface not ready yet';
-      return;
+  private composeLogs(): void {
+    const hostTail = readLogTail('wpr_host.log', 16000);
+    const host = hostTail.length > 6000 ? hostTail.substring(hostTail.length - 6000) : hostTail;
+    const nativeLog = readLogTail('wpr_native.log', 6000);
+    const stageAll = readLogTail('fna_stage.log', 6000);
+    const stage = stageAll.length > 2500 ? stageAll.substring(stageAll.length - 2500) : stageAll;
+    const stdio = readLogTail('wpr_stdio.log', 300000);
+    const crash = readLogTail('wpr_crash.log', 16000);
+    const failure = findFailureText(stdio);
+    const hostError = findLastError(hostTail);
+    let text: string = '';
+    if (failure.length > 0) {
+      text += `--- ERROR ---\n${failure}\n\n`;
+    } else if (hostError.length > 0) {
+      text += `--- LAST ERROR ---\n${hostError}\n\n`;
     }
-
-    try {
-      this.stageStatus = 'Staging runtime...';
-      await stageFnaRuntime();
-      const ctx = getContext();
-      const runtimeDll: string = `${ctx.filesDir}/${FNA_DIR_NAME}/WPR.dll`;
-      this.touchEventLogged = false;
-      this.touchStatus = 'touch: waiting (press during game)';
-      this.stageStatus = 'Starting last game...';
-      this.report = wprinterp.runWpr(
-        runtimeDll,
-        this.controller.surfaceId,
-        this.controller.surfaceWidth,
-        this.controller.surfaceHeight,
-        ctx.filesDir
-      );
-      appendStageLog(`runWpr returned: ${this.report}`);
-    } catch (err) {
-      this.stageStatus = `WPR start failed: ${JSON.stringify(err)}`;
-      appendStageLog(`runLastGame failed: ${JSON.stringify(err)}`);
+    if (crash !== '(missing)' && crash.trim().length > 0) {
+      text += `--- CRASH ---\n${crash}\n\n`;
     }
+    text += `--- WPR host ---\n${host}\n--- WPR native ---\n${nativeLog}\n--- stage ---\n${stage}\n--- stdio ---\n${stdio}`;
+    this.logsText = text;
+    this.logsTitle = (failure.length > 0 || (crash !== '(missing)' && crash.trim().length > 0)) ? '运行异常日志' : '运行日志';
+    this.copyMessage = '';
+    this.page = 'logs';
   }
 
-  private async runBuiltinTestXap(): Promise<void> {
-    resetWprRunLogs();
-    appendStageLog('=== runBuiltinTestXap ===');
-    if (!this.surfaceReady()) {
-      this.stageStatus = 'Surface not ready yet';
-      return;
-    }
-
+  private async copyLogs(): Promise<void> {
     try {
-      this.stageStatus = 'Extracting built-in test XAP...';
-      const ctx = getContext();
-      const zipPath = stageRawFile('test_fnaprobe.xap');
-      const stage = `${ctx.filesDir}/xap_stage`;
-      removeDirIfExists(stage);
-      fs.mkdirSync(stage);
-      await zlib.decompressFile(zipPath, stage);
-
-      this.stageStatus = 'Staging runtime...';
-      await stageFnaRuntime();
-      const runtimeDll: string = `${ctx.filesDir}/${FNA_DIR_NAME}/WPR.dll`;
-      this.touchEventLogged = false;
-      this.touchStatus = 'touch: waiting (press during game)';
-      this.stageStatus = 'Installing built-in test XAP...';
-      this.report = wprinterp.runXap(
-        runtimeDll,
-        this.controller.surfaceId,
-        this.controller.surfaceWidth,
-        this.controller.surfaceHeight,
-        ctx.filesDir,
-        stage
-      );
-      appendStageLog(`runXap(builtin) returned: ${this.report}`);
-    } catch (err) {
-      this.stageStatus = `built-in XAP failed: ${JSON.stringify(err)}`;
-      appendStageLog(`runBuiltinTestXap failed: ${JSON.stringify(err)}`);
-    }
-  }
-
-  // Public XNA sample: TouchTapRandomBall from the O'Reilly
-  // "Windows Phone 7 XNA Cookbook" example repository. It exercises a real
-  // WP7 XNA XAP (split XNA assembly references, XNB content, SpriteBatch,
-  // SpriteFont, TouchPanel and GamePad polling).
-  private async runSampleXap(): Promise<void> {
-    resetWprRunLogs();
-    appendStageLog('=== runSampleXap (TouchTapRandomBall) ===');
-    if (!this.surfaceReady()) {
-      this.stageStatus = 'Surface not ready yet';
-      return;
-    }
-    try {
-      this.stageStatus = 'Extracting public XNA sample...';
-      const ctx = getContext();
-      const zipPath = stageRawFile(SAMPLE_XAP);
-      const stage = `${ctx.filesDir}/xap_stage`;
-      removeDirIfExists(stage);
-      fs.mkdirSync(stage);
-      await zlib.decompressFile(zipPath, stage);
-
-      this.stageStatus = 'Staging runtime...';
-      await stageFnaRuntime();
-      const runtimeDll: string = `${ctx.filesDir}/${FNA_DIR_NAME}/WPR.dll`;
-      this.touchEventLogged = false;
-      this.touchStatus = 'touch: waiting (press during game)';
-      this.stageStatus = 'Installing public XNA sample...';
-      this.report = wprinterp.runXap(
-        runtimeDll,
-        this.controller.surfaceId,
-        this.controller.surfaceWidth,
-        this.controller.surfaceHeight,
-        ctx.filesDir,
-        stage
-      );
-      appendStageLog(`runXap(sample) returned: ${this.report}`);
-    } catch (err) {
-      this.stageStatus = `sample failed: ${JSON.stringify(err)}`;
-      appendStageLog(`runSampleXap failed: ${JSON.stringify(err)}`);
-    }
-  }
-
-  private async runSelfTest(): Promise<void> {
-    resetWprRunLogs();
-    try {
-      this.stageStatus = 'Running WPR file self-test...';
-      await stageFnaRuntime();
-      const ctx = getContext();
-      const runtimeDll: string = `${ctx.filesDir}/${FNA_DIR_NAME}/WPR.dll`;
-      this.report = wprinterp.runWprSelfTest(runtimeDll, ctx.filesDir);
-      this.stageStatus = 'WPR file self-test finished';
-    } catch (err) {
-      this.stageStatus = `self-test failed: ${JSON.stringify(err)}`;
+      const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, this.logsText);
+      const board = pasteboard.getSystemPasteboard();
+      await board.setData(data);
+      this.copyMessage = '已复制到剪贴板，可以直接粘贴发送';
+    } catch (e) {
+      this.copyMessage = '复制失败';
     }
   }
 
   private handleTouch(event: TouchEvent): void {
     if (!event.changedTouches || event.changedTouches.length === 0) {
-      this.touchStatus = 'touch event without changedTouches';
-      appendStageLog('touch event without changedTouches');
       return;
     }
     const changed: TouchObject[] = event.changedTouches;
@@ -446,8 +552,7 @@ struct Index {
     const pxHeight: number = this.controller.surfaceHeight;
     const useSurfacePixels: boolean = pxWidth > 0 && pxHeight > 0;
     if (!useSurfacePixels && (this.touchWidth <= 0 || this.touchHeight <= 0)) {
-      this.touchStatus = `touch but surface not ready (${pxWidth}x${pxHeight})`;
-      appendStageLog(`touch without dimensions surface=${pxWidth}x${pxHeight} area=${this.touchWidth}x${this.touchHeight}`);
+      this.touchStatus = 'touch but surface not ready';
       return;
     }
     const uiContext = this.getUIContext();
@@ -466,126 +571,41 @@ struct Index {
       try {
         result = wprinterp.sendTouch(action, touch.id, x, y);
       } catch (err) {
-        result = `sendTouch threw ${JSON.stringify(err)}`;
+        result = 'sendTouch threw';
       }
       if (action === 0) {
-        this.touchStatus = `touch down id=${touch.id} n=${x.toFixed(3)},${y.toFixed(3)} => ${result}`;
+        this.touchStatus = `touch down id=${touch.id}`;
         if (!this.touchEventLogged) {
           this.touchEventLogged = true;
-          appendStageLog(`touch down id=${touch.id} x=${touch.x} y=${touch.y} px=${pxWidth}x${pxHeight} area=${this.touchWidth}x${this.touchHeight} n=${x.toFixed(3)},${y.toFixed(3)} => ${result}`);
+          appendStageLog(`touch down id=${touch.id} x=${touch.x} y=${touch.y} surface=${pxWidth}x${pxHeight} area=${this.touchWidth}x${this.touchHeight} n=${x.toFixed(3)},${y.toFixed(3)} => ${result}`);
         }
       } else if (action === 2) {
-        this.touchStatus = `touch up id=${touch.id} => ${result}`;
-      } else if (action === 3) {
-        this.touchStatus = `touch cancel id=${touch.id} => ${result}`;
+        this.touchStatus = `touch up id=${touch.id}`;
       }
     }
-  }
-
-  private showWprLog(): void {
-    const hostTail = readLogTail('wpr_host.log', 16000);
-    const host = hostTail.length > 4000 ? hostTail.substring(hostTail.length - 4000) : hostTail;
-    const nativeLog = readLogTail('wpr_native.log', 2000);
-    const stageAll = readLogTail('fna_stage.log', 4000);
-    const stage = stageAll.length > 1200 ? stageAll.substring(stageAll.length - 1200) : stageAll;
-    const hostError = findLastError(hostTail);
-    const stageError = findLastError(stageAll);
-    const crashAll = readLogHead('wpr_crash.log', 4000);
-    const stdioAll = readLogTail('wpr_stdio.log', 8000);
-    const stdio = stdioAll.length > 2500 ? stdioAll.substring(stdioAll.length - 2500) : stdioAll;
-    let prefix = '';
-    if (crashAll !== '(missing)' && crashAll.length > 0) {
-      prefix = `--- CRASH LOG ---\n${crashAll}\n`;
-    } else if (hostError.length > 0) {
-      prefix = `--- LAST ERROR ---\n${hostError}\n`;
-    } else if (stageError.length > 0) {
-      prefix = `--- LAST STAGE ERROR ---\n${stageError}\n`;
-    }
-    this.report = `${prefix}--- WPR host ---\n${host}\n--- WPR native ---\n${nativeLog}\n--- stage ---\n${stage}\n--- stdio ---\n${stdio}`;
-  }
-
-  private showFnaLog(): void {
-    const stage = readLogTail('fna_stage.log', 1500);
-    const nativeLog = readLogTail('fna_native.log', 2000);
-    const managed = readLogTail('fna_managed.log', 2500);
-    this.report = `--- managed ---\n${managed}\n--- native ---\n${nativeLog}\n--- stage ---\n${stage}`;
   }
 
   build() {
-    Column() {
-      Text(`WPR for HarmonyOS v${APP_VERSION} (diag)`)
-        .fontSize(20)
-        .fontWeight(FontWeight.Bold)
-        .margin({ top: 16, bottom: 8 })
-
-      Button('Choose XAP & Run')
-        .width('80%')
-        .margin({ bottom: 8 })
-        .onClick(() => {
-          this.chooseXapAndRun();
-        })
-
-      Button('Run last game')
-        .width('80%')
-        .margin({ bottom: 8 })
-        .onClick(() => {
-          this.runLastGame();
-        })
-
-      Button('Show WPR log')
-        .width('80%')
-        .margin({ bottom: 8 })
-        .onClick(() => {
-          this.showWprLog();
-        })
-
-      Text(this.stageStatus)
-        .fontSize(11)
-        .fontFamily('monospace')
-        .textAlign(TextAlign.Start)
-        .width('92%')
-        .maxLines(2)
-        .height(40)
-        .margin({ bottom: 2 })
-
-      Text(this.wprStatus)
-        .fontSize(11)
-        .fontFamily('monospace')
-        .textAlign(TextAlign.Start)
-        .width('92%')
-        .maxLines(5)
-        .height(74)
-        .margin({ bottom: 6 })
-
-      Scroll() {
-        Text(this.report)
-          .fontSize(11)
-          .fontFamily('monospace')
-          .textAlign(TextAlign.Start)
-          .width('100%')
-      }
-      .height(110)
-      .width('92%')
-      .backgroundColor('#1F1F1F')
-      .padding(8)
-      .margin({ bottom: 8 })
-
+    Stack() {
       Stack() {
         XComponent({ type: XComponentType.SURFACE, controller: this.controller })
           .width('100%')
           .height('100%')
           .backgroundColor('#000000')
-        Column()
-          .width('100%')
-          .height('100%')
-          .backgroundColor('#00000000')
-          .hitTestBehavior(HitTestMode.Block)
-          .onTouch((event: TouchEvent) => {
-            this.handleTouch(event);
-          })
+
+        if (this.page === 'game') {
+          Column()
+            .width('100%')
+            .height('100%')
+            .backgroundColor('#00000000')
+            .hitTestBehavior(HitTestMode.Block)
+            .onTouch((event: TouchEvent) => {
+              this.handleTouch(event);
+            })
+        }
       }
       .width('100%')
-      .layoutWeight(1)
+      .height('100%')
       .onAreaChange((oldValue: Area, newValue: Area) => {
         const w: number = Number(newValue.width);
         const h: number = Number(newValue.height);
@@ -595,9 +615,319 @@ struct Index {
           appendStageLog(`stack area ${w}x${h}`);
         }
       })
+
+      if (this.page === 'library') {
+        Column() {
+          Row() {
+            Image($r('app.media.app_icon'))
+              .width(40)
+              .height(40)
+              .borderRadius(11)
+            Column() {
+              Text('WPR')
+                .fontSize(27)
+                .fontWeight(FontWeight.Bold)
+                .fontColor('#FFFFFF')
+              Text('Windows Phone Runner')
+                .fontSize(12)
+                .fontColor('#8F93A0')
+            }
+            .alignItems(HorizontalAlign.Start)
+            .margin({ left: 11 })
+            .layoutWeight(1)
+
+            Button('导入 XAP')
+              .fontSize(14)
+              .height(38)
+              .padding({ left: 15, right: 15 })
+              .backgroundColor('#7B2CBF')
+              .fontColor('#FFFFFF')
+              .borderRadius(19)
+              .onClick(() => {
+                this.importXap();
+              })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+
+          Row() {
+            Text('我的游戏')
+              .fontSize(18)
+              .fontWeight(FontWeight.Medium)
+              .fontColor('#FFFFFF')
+            Text(`共 ${this.games.length} 个`)
+              .fontSize(12)
+              .fontColor('#8F93A0')
+              .margin({ left: 8 })
+            Blank()
+            Button('日志')
+              .fontSize(12)
+              .height(32)
+              .padding({ left: 13, right: 13 })
+              .backgroundColor('#20222B')
+              .fontColor('#B9BBC6')
+              .borderRadius(16)
+              .onClick(() => {
+                this.composeLogs();
+              })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          .margin({ top: 22 })
+
+          if (this.hasFailure) {
+            Row() {
+              Text('上次运行出现异常')
+                .fontSize(13)
+                .fontColor('#FFD7D7')
+                .layoutWeight(1)
+              Button('查看日志')
+                .fontSize(12)
+                .height(30)
+                .padding({ left: 12, right: 12 })
+                .backgroundColor('#5A1F1F')
+                .fontColor('#FFD7D7')
+                .borderRadius(15)
+                .onClick(() => {
+                  this.composeLogs();
+                })
+            }
+            .width('100%')
+            .padding({ left: 14, right: 8, top: 7, bottom: 7 })
+            .backgroundColor('#3A1515')
+            .borderRadius(13)
+            .margin({ top: 12 })
+          }
+
+          if (this.loadingGames) {
+            Column({ space: 12 }) {
+              LoadingProgress()
+                .width(44)
+                .height(44)
+                .color('#9D4EDD')
+              Text('正在读取游戏库…')
+                .fontSize(13)
+                .fontColor('#8F93A0')
+            }
+            .width('100%')
+            .layoutWeight(1)
+            .justifyContent(FlexAlign.Center)
+          } else if (this.games.length === 0) {
+            Column({ space: 12 }) {
+              Image($r('app.media.game_placeholder'))
+                .width(96)
+                .height(96)
+                .objectFit(ImageFit.Cover)
+                .borderRadius(22)
+                .opacity(0.9)
+              Text('还没有导入游戏')
+                .fontSize(18)
+                .fontWeight(FontWeight.Medium)
+                .fontColor('#FFFFFF')
+              Text('点击右上角「导入 XAP」，把 WP7/WP8 的 XNA 游戏加入游戏库')
+                .fontSize(13)
+                .fontColor('#8F93A0')
+                .textAlign(TextAlign.Center)
+                .width('82%')
+              Button('导入 XAP')
+                .fontSize(15)
+                .height(42)
+                .padding({ left: 26, right: 26 })
+                .backgroundColor('#7B2CBF')
+                .fontColor('#FFFFFF')
+                .borderRadius(21)
+                .onClick(() => {
+                  this.importXap();
+                })
+            }
+            .width('100%')
+            .layoutWeight(1)
+            .justifyContent(FlexAlign.Center)
+          } else {
+            List({ space: 12 }) {
+              ForEach(this.games, (game: GameInfo) => {
+                ListItem() {
+                  Row() {
+                    GameIcon({ iconFile: game.IconFile })
+                    Column() {
+                      Text(game.Name)
+                        .fontSize(17)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor('#FFFFFF')
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      Text(`${game.Author}  ·  v${game.Version}`)
+                        .fontSize(12)
+                        .fontColor('#A0A3AD')
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .margin({ top: 3 })
+                      if (game.Publisher.length > 0) {
+                        Text(game.Publisher)
+                          .fontSize(11)
+                          .fontColor('#6F7380')
+                          .maxLines(1)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                          .margin({ top: 2 })
+                      }
+                    }
+                    .alignItems(HorizontalAlign.Start)
+                    .layoutWeight(1)
+                    .margin({ left: 14, right: 10 })
+
+                    Button('运行')
+                      .fontSize(14)
+                      .height(38)
+                      .padding({ left: 16, right: 16 })
+                      .backgroundColor('#7B2CBF')
+                      .fontColor('#FFFFFF')
+                      .borderRadius(19)
+                      .onClick(() => {
+                        this.runGame(game);
+                      })
+                  }
+                  .width('100%')
+                  .padding(14)
+                  .backgroundColor('#191B22')
+                  .borderRadius(18)
+                }
+              }, (game: GameInfo) => game.ProductId)
+            }
+            .width('100%')
+            .layoutWeight(1)
+            .margin({ top: 14 })
+            .padding({ bottom: 10 })
+            .scrollBar(BarState.Off)
+          }
+
+          if (this.statusMessage.length > 0) {
+            Text(this.statusMessage)
+              .fontSize(12)
+              .fontColor('#A0A3AD')
+              .textAlign(TextAlign.Center)
+              .width('100%')
+              .margin({ top: 8, bottom: 8 })
+          }
+        }
+        .width('100%')
+        .height('100%')
+        .padding({ left: 18, right: 18, top: 14 })
+        .backgroundColor('#0E0F14')
+        .hitTestBehavior(HitTestMode.Block)
+      }
+
+      if (this.page === 'logs') {
+        Column() {
+          Row() {
+            Button('返回')
+              .fontSize(13)
+              .height(34)
+              .padding({ left: 14, right: 14 })
+              .backgroundColor('#20222B')
+              .fontColor('#D7D9E2')
+              .borderRadius(17)
+              .onClick(() => {
+                this.page = 'library';
+                this.copyMessage = '';
+              })
+            Text(this.logsTitle)
+              .fontSize(19)
+              .fontWeight(FontWeight.Bold)
+              .fontColor('#FFFFFF')
+              .margin({ left: 12 })
+            Blank()
+            Button('复制')
+              .fontSize(13)
+              .height(34)
+              .padding({ left: 14, right: 14 })
+              .backgroundColor('#7B2CBF')
+              .fontColor('#FFFFFF')
+              .borderRadius(17)
+              .onClick(() => {
+                this.copyLogs();
+              })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+
+          if (this.copyMessage.length > 0) {
+            Text(this.copyMessage)
+              .fontSize(12)
+              .fontColor('#9D4EDD')
+              .margin({ top: 8 })
+              .width('100%')
+          }
+
+          Scroll() {
+            Text(this.logsText.length > 0 ? this.logsText : '(no logs)')
+              .fontSize(11)
+              .fontFamily('monospace')
+              .lineHeight(17)
+              .fontColor('#D8DAE3')
+              .textAlign(TextAlign.Start)
+              .width('100%')
+          }
+          .width('100%')
+          .layoutWeight(1)
+          .margin({ top: 10 })
+          .backgroundColor('#111318')
+          .padding(12)
+          .borderRadius(14)
+          .scrollBar(BarState.Auto)
+        }
+        .width('100%')
+        .height('100%')
+        .padding({ left: 16, right: 16, top: 14, bottom: 12 })
+        .backgroundColor('#0E0F14')
+        .hitTestBehavior(HitTestMode.Block)
+      }
+
+      if (this.page === 'game' && this.loadingGame) {
+        Column({ space: 14 }) {
+          LoadingProgress()
+            .width(44)
+            .height(44)
+            .color('#9D4EDD')
+          Text('正在启动游戏…')
+            .fontSize(15)
+            .fontColor('#FFFFFF')
+        }
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#CC000000')
+        .justifyContent(FlexAlign.Center)
+        .hitTestBehavior(HitTestMode.Block)
+      }
+
+      if (this.importing) {
+        Column() {
+          Column({ space: 14 }) {
+            LoadingProgress()
+              .width(48)
+              .height(48)
+              .color('#9D4EDD')
+            Text(this.importingMessage)
+              .fontSize(15)
+              .fontWeight(FontWeight.Medium)
+              .fontColor('#FFFFFF')
+            Text('首次导入需要解压游戏并修补程序集，请稍候')
+              .fontSize(12)
+              .fontColor('#8F93A0')
+              .textAlign(TextAlign.Center)
+          }
+          .padding(26)
+          .backgroundColor('#191B22')
+          .borderRadius(20)
+        }
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#99000000')
+        .justifyContent(FlexAlign.Center)
+        .hitTestBehavior(HitTestMode.Block)
+      }
     }
     .width('100%')
     .height('100%')
-    .padding(12)
+    .backgroundColor('#0E0F14')
   }
 }

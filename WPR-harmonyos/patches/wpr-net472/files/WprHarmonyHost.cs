@@ -23,6 +23,7 @@ namespace WPR
         public string Version { get; set; } = "";
         public string Description { get; set; } = "";
         public string IconPath { get; set; } = "";
+        public string IconFile { get; set; } = "";
     }
 
     // HarmonyOS host entry points for WPR.Core. This deliberately avoids EF/SQLite:
@@ -107,6 +108,41 @@ namespace WPR
                 Log("SELFTEST EXCEPTION " + ex);
                 return 13;
             }
+        }
+
+        private static string ResolveIconFile(string productDir, string iconPath)
+        {
+            try
+            {
+                string normalized = (iconPath ?? "").Replace('\\', '/').Trim().TrimStart('/');
+                if (normalized.Length > 0)
+                {
+                    string direct = Path.Combine(productDir, normalized.Replace('/', Path.DirectorySeparatorChar));
+                    if (File.Exists(direct))
+                    {
+                        return direct;
+                    }
+                    string fileName = Path.GetFileName(normalized);
+                    string? found = FindFileCaseInsensitive(productDir, fileName, SearchOption.AllDirectories);
+                    if (found != null)
+                    {
+                        return found;
+                    }
+                }
+                string[] fallbackNames = new string[] { "GameThumbnail.png", "Background.png", "Icon.png", "icon.png", "app_icon.png" };
+                foreach (string fallback in fallbackNames)
+                {
+                    string? found = FindFileCaseInsensitive(productDir, fallback, SearchOption.AllDirectories);
+                    if (found != null)
+                    {
+                        return found;
+                    }
+                }
+            }
+            catch
+            {
+            }
+            return "";
         }
 
         private static string? FindFileCaseInsensitive(string dir, string fileName, SearchOption searchOption)
@@ -765,11 +801,69 @@ namespace WPR
             }
         }
 
+        public static string ListInstalledJson()
+        {
+            InitPaths();
+            try
+            {
+                string appRoot = Path.Combine(_dataDir!, Application.DataStoreFolder);
+                List<WprHarmonyAppInfo> games = new List<WprHarmonyAppInfo>();
+                if (Directory.Exists(appRoot))
+                {
+                    foreach (string productDir in Directory.GetDirectories(appRoot))
+                    {
+                        WprHarmonyAppInfo info;
+                        string error;
+                        if (!ReadAppInfo(productDir, out info, out error))
+                        {
+                            Log("LIBRARY skip " + Path.GetFileName(productDir) + ": " + error);
+                            continue;
+                        }
+                        info.IconFile = ResolveIconFile(productDir, info.IconPath);
+                        games.Add(info);
+                    }
+                }
+                games.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+                Log("LIBRARY listed " + games.Count + " games");
+                return JsonConvert.SerializeObject(games);
+            }
+            catch (Exception ex)
+            {
+                Log("LIBRARY EXCEPTION " + ex);
+                return "[]";
+            }
+        }
+
         public static int RunInstalled()
         {
             InitPaths();
             try
             {
+                string? requestedId = Environment.GetEnvironmentVariable("WPR_PRODUCT_ID");
+                if (!string.IsNullOrEmpty(requestedId))
+                {
+                    string id = requestedId.Trim().Trim('{', '}');
+                    if (id.Length == 0 || id.IndexOf('/') >= 0 || id.IndexOf('\\') >= 0 || id == "." || id == "..")
+                    {
+                        Log("LAUNCH FAILED: invalid product id: " + requestedId);
+                        return 35;
+                    }
+                    string requestedDir = Path.Combine(_dataDir!, Application.DataStoreFolder, id);
+                    if (!Directory.Exists(requestedDir))
+                    {
+                        Log("LAUNCH FAILED: product folder missing: " + requestedDir);
+                        return 35;
+                    }
+                    WprHarmonyAppInfo requestedInfo;
+                    string requestedError;
+                    if (!ReadAppInfo(requestedDir, out requestedInfo, out requestedError))
+                    {
+                        Log("LAUNCH FAILED: " + requestedError);
+                        return 36;
+                    }
+                    return Launch(requestedInfo);
+                }
+
                 string infoPath = Path.Combine(_dataDir!, AppInfoFileName);
                 if (!File.Exists(infoPath))
                 {

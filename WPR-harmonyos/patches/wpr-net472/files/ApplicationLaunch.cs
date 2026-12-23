@@ -45,6 +45,13 @@ namespace WPR
                     string path = Path.Combine(CurrentProductFolder, name.Name + ".dll");
                     if (File.Exists(path))
                     {
+                        try
+                        {
+                            Console.Error.WriteLine("WPR resolved product assembly: " + name.Name);
+                        }
+                        catch
+                        {
+                        }
                         return Assembly.LoadFrom(path);
                     }
                 }

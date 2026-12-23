@@ -286,7 +286,7 @@ static void installCrashHandlers() {
 static void redirectStdio(const std::string& dataDir) {
     fflush(nullptr);
     std::string path = dataDir + "/wpr_stdio.log";
-    int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0666);
+    int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
     if (fd < 0) {
         return;
     }
@@ -811,19 +811,34 @@ napi_value SendTouch(napi_env env, napi_callback_info info) {
     return toNapiString(env, "touch " + std::to_string(result));
 }
 
-static std::string startWprSession(bool runXap,
+enum class WprStartMode
+{
+    RunInstalled,
+    RunXap,
+    InstallOnly
+};
+
+static std::string startWprSession(WprStartMode mode,
                                    const std::string& assemblyPath,
                                    const std::string& surfaceId,
                                    int width,
                                    int height,
                                    const std::string& dataDir,
-                                   const std::string& xapDir) {
+                                   const std::string& xapDir,
+                                   const std::string& productId) {
+    const bool runXap = mode == WprStartMode::RunXap;
+    const bool installOnly = mode == WprStartMode::InstallOnly;
+    const bool useXapDir = runXap || installOnly;
+
     g_logPath = dataDir + "/wpr_native.log";
     g_managedLogPath = dataDir + "/wpr_host.log";
-    appendNativeLog("WPR start requested runXap=" + std::string(runXap ? "1" : "0"));
+    appendNativeLog("WPR start requested mode=" + std::string(installOnly ? "install" : (runXap ? "runXap" : "runInstalled")));
     appendNativeLog("assembly=" + assemblyPath + " dataDir=" + dataDir);
-    if (runXap) {
+    if (useXapDir) {
         appendNativeLog("xapDir=" + xapDir);
+    }
+    if (!productId.empty()) {
+        appendNativeLog("productId=" + productId);
     }
 
     {
@@ -832,79 +847,111 @@ static std::string startWprSession(bool runXap,
             return "WPR already running";
         }
         g_wprRunning = true;
-        g_wprStatus = runXap ? "WPR installing/starting XAP..." : "WPR starting...";
+        if (installOnly) {
+            g_wprStatus = "WPR importing XAP...";
+        } else if (runXap) {
+            g_wprStatus = "WPR installing/starting XAP...";
+        } else {
+            g_wprStatus = "WPR starting...";
+        }
     }
     appendNativeLog("[wpr] " + g_wprStatus);
 
-    // Diagnostic build: truncate the per-run crash file, then redirect the
-    // process stdout/stderr so Mono/FNA/FNA3D errors survive a native crash.
-    if (g_crashFd >= 0) {
-        close(g_crashFd);
-        g_crashFd = -1;
+    if (!installOnly) {
+        // Diagnostic build: truncate the per-run crash file, then redirect the
+        // process stdout/stderr so Mono/FNA/FNA3D errors survive a native crash.
+        if (g_crashFd >= 0) {
+            close(g_crashFd);
+            g_crashFd = -1;
+        }
+        g_crashFd = open((dataDir + "/wpr_crash.log").c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
+        redirectStdio(dataDir);
+        appendNativeLog("WPR stdio/crash logging enabled");
     }
-    g_crashFd = open((dataDir + "/wpr_crash.log").c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
-    redirectStdio(dataDir);
-    appendNativeLog("WPR stdio/crash logging enabled");
 
     setenv("WPR_DATA_DIR", dataDir.c_str(), 1);
     setenv("WPR_LOG_FILE", (dataDir + "/wpr_host.log").c_str(), 1);
-    if (runXap) {
+    if (useXapDir) {
         setenv("WPR_XAP_DIR", xapDir.c_str(), 1);
+    } else {
+        unsetenv("WPR_XAP_DIR");
     }
-    configureWprSdl(surfaceId, width, height);
+    if (!productId.empty()) {
+        setenv("WPR_PRODUCT_ID", productId.c_str(), 1);
+    } else {
+        unsetenv("WPR_PRODUCT_ID");
+    }
+    if (!installOnly) {
+        configureWprSdl(surfaceId, width, height);
+    }
 
-    std::thread([runXap, assemblyPath, dataDir]() {
+    std::thread([mode, assemblyPath, dataDir]() {
+        const bool installOnly = mode == WprStartMode::InstallOnly;
+        const bool runXap = mode == WprStartMode::RunXap;
         appendNativeLog("WPR thread start");
         std::string error;
         if (!ensureMonoInitialized(assemblyPath.c_str(), error)) {
-            setWprStatus("WPR init failed: " + error);
             clearWprRunning();
+            setWprStatus("WPR init failed: " + error);
             return;
         }
         appendNativeLog("WPR Mono initialized");
         void* assembly = g_assembly_open(assemblyPath.c_str(), nullptr);
         if (!assembly) {
-            setWprStatus("WPR mono_assembly_open failed");
             clearWprRunning();
+            setWprStatus("WPR mono_assembly_open failed");
             return;
         }
         appendNativeLog("WPR assembly opened");
         void* image = g_get_image(assembly);
         void* klass = g_class_from_name(image, "WPR", "WprHarmonyHost");
-        const char* methodName = runXap ? "RunXap" : "RunInstalled";
+        const char* methodName = installOnly ? "InstallXapOnly" : (runXap ? "RunXap" : "RunInstalled");
         void* method = klass ? g_get_method(klass, methodName, 0) : nullptr;
         if (!method) {
-            setWprStatus(std::string("WPR WprHarmonyHost.") + methodName + " not found");
             clearWprRunning();
+            setWprStatus(std::string("WPR WprHarmonyHost.") + methodName + " not found");
             return;
         }
-        setWprStatus(runXap ? "WPR installing/patching XAP (interpreter, please wait)..." : "WPR running");
+        if (installOnly) {
+            setWprStatus("WPR importing/patching XAP (interpreter, please wait)...");
+        } else if (runXap) {
+            setWprStatus("WPR installing/patching XAP (interpreter, please wait)...");
+        } else {
+            setWprStatus("WPR running");
+        }
         void* exc = nullptr;
         void* result = g_runtime_invoke(method, nullptr, nullptr, &exc);
         if (exc) {
+            clearWprRunning();
             setWprStatus(managedExceptionText(exc));
         } else if (!result) {
+            clearWprRunning();
             setWprStatus("WPR method returned null");
         } else {
             int code = *static_cast<int*>(g_unbox(result));
-            setWprStatus("WPR exited, result=" + std::to_string(code));
+            clearWprRunning();
+            setWprStatus(installOnly ? ("WPR install finished, result=" + std::to_string(code))
+                                     : ("WPR exited, result=" + std::to_string(code)));
         }
-        clearWprRunning();
     }).detach();
 
+    if (installOnly) {
+        return "XAP import started";
+    }
     return runXap ? "XAP install/run started" : "WPR start requested";
 }
 
 napi_value RunWpr(napi_env env, napi_callback_info info) {
-    size_t argc = 5;
-    napi_value argv[5];
+    size_t argc = 6;
+    napi_value argv[6];
     napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
     if (argc < 5) {
-        return toNapiString(env, "usage: runWpr(assemblyPath, surfaceId, width, height, dataDir)");
+        return toNapiString(env, "usage: runWpr(assemblyPath, surfaceId, width, height, dataDir[, productId])");
     }
     char path[1024] = {0};
     char surfaceId[64] = {0};
     char dataDir[1024] = {0};
+    char productId[256] = {0};
     size_t len = 0;
     int32_t width = 0;
     int32_t height = 0;
@@ -915,10 +962,15 @@ napi_value RunWpr(napi_env env, napi_callback_info info) {
         napi_get_value_string_utf8(env, argv[4], dataDir, sizeof(dataDir), &len) != napi_ok) {
         return toNapiString(env, "runWpr argument error");
     }
+    if (argc >= 6) {
+        if (napi_get_value_string_utf8(env, argv[5], productId, sizeof(productId), &len) != napi_ok) {
+            return toNapiString(env, "runWpr productId argument error");
+        }
+    }
     if (path[0] == '\0' || surfaceId[0] == '\0' || dataDir[0] == '\0' || width <= 0 || height <= 0) {
         return toNapiString(env, "runWpr invalid arguments");
     }
-    return toNapiString(env, startWprSession(false, path, surfaceId, width, height, dataDir, ""));
+    return toNapiString(env, startWprSession(WprStartMode::RunInstalled, path, surfaceId, width, height, dataDir, "", productId));
 }
 
 napi_value RunXap(napi_env env, napi_callback_info info) {
@@ -947,7 +999,102 @@ napi_value RunXap(napi_env env, napi_callback_info info) {
         width <= 0 || height <= 0) {
         return toNapiString(env, "runXap invalid arguments");
     }
-    return toNapiString(env, startWprSession(true, path, surfaceId, width, height, dataDir, xapDir));
+    return toNapiString(env, startWprSession(WprStartMode::RunXap, path, surfaceId, width, height, dataDir, xapDir, ""));
+}
+
+napi_value InstallXap(napi_env env, napi_callback_info info) {
+    size_t argc = 3;
+    napi_value argv[3];
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    if (argc < 3) {
+        return toNapiString(env, "usage: installXap(assemblyPath, dataDir, xapDir)");
+    }
+    char path[1024] = {0};
+    char dataDir[1024] = {0};
+    char xapDir[1024] = {0};
+    size_t len = 0;
+    if (napi_get_value_string_utf8(env, argv[0], path, sizeof(path), &len) != napi_ok ||
+        napi_get_value_string_utf8(env, argv[1], dataDir, sizeof(dataDir), &len) != napi_ok ||
+        napi_get_value_string_utf8(env, argv[2], xapDir, sizeof(xapDir), &len) != napi_ok) {
+        return toNapiString(env, "installXap argument error");
+    }
+    if (path[0] == '\0' || dataDir[0] == '\0' || xapDir[0] == '\0') {
+        return toNapiString(env, "installXap invalid arguments");
+    }
+    return toNapiString(env, startWprSession(WprStartMode::InstallOnly, path, "", 0, 0, dataDir, xapDir, ""));
+}
+
+napi_value ListGames(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value argv[2];
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    if (argc < 2) {
+        return toNapiString(env, "[]");
+    }
+    char path[1024] = {0};
+    char dataDir[1024] = {0};
+    size_t len = 0;
+    if (napi_get_value_string_utf8(env, argv[0], path, sizeof(path), &len) != napi_ok ||
+        napi_get_value_string_utf8(env, argv[1], dataDir, sizeof(dataDir), &len) != napi_ok) {
+        return toNapiString(env, "[]");
+    }
+    if (path[0] == '\0' || dataDir[0] == '\0') {
+        return toNapiString(env, "[]");
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_wprStateMutex);
+        if (g_wprRunning) {
+            return toNapiString(env, "[]");
+        }
+    }
+    g_logPath = std::string(dataDir) + "/wpr_native.log";
+    g_managedLogPath = std::string(dataDir) + "/wpr_host.log";
+    setenv("WPR_DATA_DIR", dataDir, 1);
+    setenv("WPR_LOG_FILE", (std::string(dataDir) + "/wpr_host.log").c_str(), 1);
+    std::string error;
+    if (!ensureMonoInitialized(path, error)) {
+        appendNativeLog("LIBRARY init failed: " + error);
+        return toNapiString(env, "[]");
+    }
+    void* assembly = g_assembly_open(path, nullptr);
+    if (!assembly) {
+        appendNativeLog("LIBRARY mono_assembly_open failed");
+        return toNapiString(env, "[]");
+    }
+    void* image = g_get_image(assembly);
+    void* klass = g_class_from_name(image, "WPR", "WprHarmonyHost");
+    void* method = klass ? g_get_method(klass, "ListInstalledJson", 0) : nullptr;
+    if (!method) {
+        appendNativeLog("LIBRARY ListInstalledJson method not found");
+        return toNapiString(env, "[]");
+    }
+    void* exc = nullptr;
+    void* result = g_runtime_invoke(method, nullptr, nullptr, &exc);
+    if (exc) {
+        appendNativeLog("LIBRARY exception: " + managedExceptionText(exc));
+        return toNapiString(env, "[]");
+    }
+    if (!result) {
+        return toNapiString(env, "[]");
+    }
+    std::string json;
+    if (g_object_to_string && g_string_to_utf8) {
+        void* conversionExc = nullptr;
+        void* str = g_object_to_string(result, &conversionExc);
+        if (str) {
+            char* utf8 = g_string_to_utf8(str);
+            if (utf8) {
+                json = utf8;
+                if (g_mono_free) {
+                    g_mono_free(utf8);
+                }
+            }
+        }
+    }
+    if (json.empty()) {
+        json = "[]";
+    }
+    return toNapiString(env, json);
 }
 
 napi_value GetWprStatus(napi_env env, napi_callback_info info) {
@@ -1013,6 +1160,8 @@ napi_value Init(napi_env env, napi_value exports) {
         {"getFnaStatus", nullptr, GetFnaStatus, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"runWpr", nullptr, RunWpr, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"runXap", nullptr, RunXap, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"installXap", nullptr, InstallXap, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"listGames", nullptr, ListGames, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"getWprStatus", nullptr, GetWprStatus, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"runWprSelfTest", nullptr, RunWprSelfTest, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"sendTouch", nullptr, SendTouch, nullptr, nullptr, nullptr, napi_default, nullptr},
