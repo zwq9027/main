@@ -5,9 +5,9 @@ import picker from '@ohos.file.picker';
 import image from '@ohos.multimedia.image';
 import pasteboard from '@ohos.pasteboard';
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.1.1';
 const FNA_RUNTIME_ZIP = 'fna_runtime.zip';
-const FNA_RUNTIME_REV = '1.1.0';
+const FNA_RUNTIME_REV = '1.1.1';
 const FNA_DIR_NAME = 'fna';
 
 interface GameInfo {
@@ -137,6 +137,31 @@ function sleep(ms: number): Promise<void> {
       resolve();
     }, ms);
   });
+}
+
+// Runtime upgrades invalidate old native/managed crash logs. Clear them once
+// so the final UI does not show a stale "last run failed" banner for a bug that
+// has already been fixed in the new runtime.
+function clearLogsForRuntimeUpgrade(): void {
+  try {
+    const ctx = getContext();
+    const marker = `${ctx.filesDir}/${FNA_DIR_NAME}/.ready`;
+    let previous = '';
+    try {
+      previous = fs.readTextSync(marker);
+    } catch (e) {
+      previous = '';
+    }
+    if (previous.length > 0 && previous !== FNA_RUNTIME_REV) {
+      truncateLog('wpr_stdio.log');
+      truncateLog('wpr_crash.log');
+      truncateLog('wpr_host.log');
+      truncateLog('wpr_native.log');
+      truncateLog('fna_stage.log');
+    }
+  } catch (e) {
+    // Diagnostics only.
+  }
 }
 
 async function stageFnaRuntime(): Promise<string> {
@@ -301,6 +326,7 @@ struct Index {
 
   private async initialize(): Promise<void> {
     this.loadingGames = true;
+    clearLogsForRuntimeUpgrade();
     try {
       await stageFnaRuntime();
     } catch (err) {

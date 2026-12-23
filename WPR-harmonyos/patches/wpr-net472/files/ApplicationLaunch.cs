@@ -42,6 +42,47 @@ namespace WPR
                 try
                 {
                     AssemblyName name = new AssemblyName(args.Name);
+
+                    // Windows Phone 7 apps reference the Silverlight BCL with
+                    // Version=2.0.5.0 and PublicKeyToken=7cec85d7bea7798e. Mono's
+                    // runtime BCL is Version=4.0.0.0 with token b77a5c561934e089.
+                    // Map those framework references to the BCL shipped with WPR;
+                    // otherwise iBlast Moki (and other WP7 games) die on a
+                    // background thread with FileNotFoundException for System.Core.
+                    byte[]? token = name.GetPublicKeyToken();
+                    bool isWp7Bcl = token != null && token.Length == 8 &&
+                        token[0] == 0x7c && token[1] == 0xec && token[2] == 0x85 && token[3] == 0xd7 &&
+                        token[4] == 0xbe && token[5] == 0xa7 && token[6] == 0x79 && token[7] == 0x8e;
+                    if (isWp7Bcl &&
+                        name.Name != null &&
+                        name.Name.StartsWith("System", StringComparison.Ordinal))
+                    {
+                        string runtimeDir = Path.GetDirectoryName(typeof(ApplicationLaunch).Assembly.Location) ?? "";
+                        string runtimePath = Path.Combine(runtimeDir, name.Name + ".dll");
+                        if (File.Exists(runtimePath))
+                        {
+                            try { Console.Error.WriteLine("WPR resolved WP7 BCL " + name.Name + " -> runtime file"); } catch { }
+                            return Assembly.LoadFrom(runtimePath);
+                        }
+                        foreach (Assembly loaded in AppDomain.CurrentDomain.GetAssemblies())
+                        {
+                            if (string.Equals(loaded.GetName().Name, name.Name, StringComparison.OrdinalIgnoreCase))
+                            {
+                                try { Console.Error.WriteLine("WPR resolved WP7 BCL " + name.Name + " -> loaded " + loaded.FullName); } catch { }
+                                return loaded;
+                            }
+                        }
+                        try
+                        {
+                            Assembly bcl = Assembly.Load(name.Name);
+                            try { Console.Error.WriteLine("WPR resolved WP7 BCL " + name.Name + " -> " + bcl.FullName); } catch { }
+                            return bcl;
+                        }
+                        catch
+                        {
+                        }
+                    }
+
                     string path = Path.Combine(CurrentProductFolder, name.Name + ".dll");
                     if (File.Exists(path))
                     {

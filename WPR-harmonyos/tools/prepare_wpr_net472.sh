@@ -74,6 +74,15 @@ cp -f "$PATCH_DIR/files/Microsoft.Xna.Framework.GamerServices/SignedInGamer.cs" 
 cp -f "$PATCH_DIR/files/Microsoft.Xna.Framework.GamerServices/Gamer.cs" \
     "$WPR_DIR/Core/Microsoft.Xna.Framework.GamerServices/Gamer.cs"
 
+# FNA's SongReader lists .wma as a supported audio format, but our FAudio build
+# has no WMA decoder and XNA_PlaySong crashes natively on the WMA files found in
+# WP7 games. Removing .wma makes Content.Load<Song> throw a managed
+# ContentLoadException (which games such as iBlast Moki catch) instead of
+# crashing the process. OGG/OGG-A music still works, so a future WMA->OGG
+# conversion step remains compatible.
+cp -f "$PATCH_DIR/files/fna/src/Content/ContentReaders/SongReader.cs" \
+    "$WPR_DIR/ThirdParty/fna/src/Content/ContentReaders/SongReader.cs"
+
 
 export DOTNET_CLI_TELEMETRY_OPTOUT=1
 export DOTNET_NOLOGO=1
