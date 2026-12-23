@@ -6,9 +6,9 @@ import image from '@ohos.multimedia.image';
 import pasteboard from '@ohos.pasteboard';
 import window from '@ohos.window';
 
-const APP_VERSION = '1.2.1';
+const APP_VERSION = '1.2.2';
 const FNA_RUNTIME_ZIP = 'fna_runtime.zip';
-const FNA_RUNTIME_REV = '1.2.1';
+const FNA_RUNTIME_REV = '1.2.2';
 const FNA_DIR_NAME = 'fna';
 
 interface GameInfo {
@@ -397,21 +397,21 @@ struct Index {
     if (this.page !== 'game' || !this.gameSessionActive) {
       return;
     }
-    if (this.loadingGame && (status.startsWith('WPR running') ||
-        status.startsWith('WPR exited') ||
-        status.startsWith('WPR init failed') ||
-        status.startsWith('WPR mono_assembly_open failed') ||
-        status.startsWith('WPR method returned null') ||
-        status.startsWith('WPR WprHarmonyHost.') ||
-        status.startsWith('WPR managed exception'))) {
+    if (this.loadingGame && (status.startsWith('正在运行') ||
+        status.startsWith('运行结束') ||
+        status.startsWith('初始化失败') ||
+        status.startsWith('运行库加载失败') ||
+        status.startsWith('内部调用返回空') ||
+        status.startsWith('内部组件缺失') ||
+        status.startsWith('运行异常'))) {
       this.loadingGame = false;
     }
-    if (status.startsWith('WPR exited') ||
-        status.startsWith('WPR init failed') ||
-        status.startsWith('WPR mono_assembly_open failed') ||
-        status.startsWith('WPR method returned null') ||
-        status.startsWith('WPR WprHarmonyHost.') ||
-        status.startsWith('WPR managed exception')) {
+    if (status.startsWith('运行结束') ||
+        status.startsWith('初始化失败') ||
+        status.startsWith('运行库加载失败') ||
+        status.startsWith('内部调用返回空') ||
+        status.startsWith('内部组件缺失') ||
+        status.startsWith('运行异常')) {
       this.finishGame(status);
     }
   }
@@ -448,8 +448,8 @@ struct Index {
     this.loadingGame = false;
     this.touchEventLogged = false;
     this.setPlayOrientation(false);
-    if (status.startsWith('WPR exited, result=')) {
-      const code: number = Number(status.substring('WPR exited, result='.length));
+    if (status.startsWith('运行结束，结果=')) {
+      const code: number = Number(status.substring('运行结束，结果='.length));
       if (code !== 0) {
         this.hasFailure = true;
         this.statusMessage = `游戏异常退出（result=${code}）`;
@@ -542,12 +542,12 @@ struct Index {
   private async waitForInstall(): Promise<string> {
     for (let i = 0; i < 360; i++) {
       const status: string = wprinterp.getWprStatus();
-      if (status.startsWith('WPR install finished') ||
-          status.startsWith('WPR init failed') ||
-          status.startsWith('WPR mono_assembly_open failed') ||
-          status.startsWith('WPR method returned null') ||
-          status.startsWith('WPR WprHarmonyHost.') ||
-          status.startsWith('WPR managed exception')) {
+      if (status.startsWith('导入完成，结果=') ||
+          status.startsWith('初始化失败') ||
+          status.startsWith('运行库加载失败') ||
+          status.startsWith('内部调用返回空') ||
+          status.startsWith('内部组件缺失') ||
+          status.startsWith('运行异常')) {
         return status;
       }
       await sleep(500);
@@ -575,7 +575,7 @@ struct Index {
       const xapDir: string = await extractXap(uris[0]);
       const ctx = getContext();
       const runtimeDll: string = `${ctx.filesDir}/${FNA_DIR_NAME}/WPR.dll`;
-      this.importingMessage = '正在安装并修补游戏…';
+      this.importingMessage = '正在准备游戏…';
       const started: string = wprinterp.installXap(runtimeDll, ctx.filesDir, xapDir);
       appendStageLog(`installXap returned: ${started}`);
       if (started.indexOf('started') < 0) {
@@ -585,10 +585,10 @@ struct Index {
       }
       const finalStatus: string = await this.waitForInstall();
       this.importing = false;
-      if (finalStatus === 'WPR install finished, result=0') {
+      if (finalStatus === '导入完成，结果=0') {
         this.statusMessage = '导入完成，点击游戏列表中的“运行”开始游戏';
         await this.refreshGames();
-      } else if (finalStatus.startsWith('WPR install finished')) {
+      } else if (finalStatus.startsWith('导入完成，结果=')) {
         this.hasFailure = true;
         this.statusMessage = `导入失败（${finalStatus}）`;
       } else {
@@ -614,14 +614,14 @@ struct Index {
     const hostError = findLastError(hostTail);
     let text: string = '';
     if (failure.length > 0) {
-      text += `--- ERROR ---\n${failure}\n\n`;
+      text += `--- 错误 ---\n${failure}\n\n`;
     } else if (hostError.length > 0) {
-      text += `--- LAST ERROR ---\n${hostError}\n\n`;
+      text += `--- 最后错误 ---\n${hostError}\n\n`;
     }
     if (crash !== '(missing)' && crash.trim().length > 0) {
-      text += `--- CRASH ---\n${crash}\n\n`;
+      text += `--- 崩溃 ---\n${crash}\n\n`;
     }
-    text += `--- WPR host ---\n${host}\n--- WPR native ---\n${nativeLog}\n--- stage ---\n${stage}\n--- stdio ---\n${stdio}`;
+    text += `--- 运行宿主 ---\n${host}\n--- 原生日志 ---\n${nativeLog}\n--- 启动阶段 ---\n${stage}\n--- 标准输出 ---\n${stdio}`;
     this.logsText = text;
     this.logsTitle = (failure.length > 0 || (crash !== '(missing)' && crash.trim().length > 0)) ? '运行异常日志' : '运行日志';
     this.copyMessage = '';
@@ -728,11 +728,11 @@ struct Index {
               .height(40)
               .borderRadius(11)
             Column() {
-              Text('WPR')
+              Text('XAP 运行器')
                 .fontSize(27)
                 .fontWeight(FontWeight.Bold)
                 .fontColor('#FFFFFF')
-              Text('Windows Phone Runner')
+              Text('本地 XAP 兼容运行环境')
                 .fontSize(12)
                 .fontColor('#8F93A0')
             }
@@ -773,6 +773,17 @@ struct Index {
               .borderRadius(16)
               .onClick(() => {
                 this.composeLogs();
+              })
+            Button('关于')
+              .fontSize(12)
+              .height(32)
+              .padding({ left: 13, right: 13 })
+              .backgroundColor('#20222B')
+              .fontColor('#B9BBC6')
+              .borderRadius(16)
+              .margin({ left: 8 })
+              .onClick(() => {
+                this.page = 'about';
               })
           }
           .width('100%')
@@ -828,7 +839,7 @@ struct Index {
                 .fontSize(18)
                 .fontWeight(FontWeight.Medium)
                 .fontColor('#FFFFFF')
-              Text('点击右上角「导入 XAP」，把 WP7/WP8 的 XNA 游戏加入游戏库')
+              Text('点击右上角「导入 XAP」，把本地的 WP7/WP8 XAP 文件加入游戏库')
                 .fontSize(13)
                 .fontColor('#8F93A0')
                 .textAlign(TextAlign.Center)
@@ -912,10 +923,102 @@ struct Index {
               .width('100%')
               .margin({ top: 8, bottom: 8 })
           }
+
+          Text('仅提供本地兼容运行环境，不包含游戏；与任何平台或游戏厂商无关联。')
+            .fontSize(10)
+            .fontColor('#6F7380')
+            .textAlign(TextAlign.Center)
+            .width('100%')
+            .margin({ top: 4, bottom: 6 })
         }
         .width('100%')
         .height('100%')
         .padding({ left: 18, right: 18, top: 14 })
+        .backgroundColor('#0E0F14')
+      }
+
+      if (this.page === 'about') {
+        Column() {
+          Row() {
+            Button('返回')
+              .fontSize(13)
+              .height(34)
+              .padding({ left: 14, right: 14 })
+              .backgroundColor('#20222B')
+              .fontColor('#D7D9E2')
+              .borderRadius(17)
+              .onClick(() => {
+                this.page = 'library';
+              })
+            Text('关于')
+              .fontSize(19)
+              .fontWeight(FontWeight.Bold)
+              .fontColor('#FFFFFF')
+              .margin({ left: 12 })
+            Blank()
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+
+          Scroll() {
+            Column({ space: 12 }) {
+              Text('XAP 运行器')
+                .fontSize(24)
+                .fontWeight(FontWeight.Bold)
+                .fontColor('#FFFFFF')
+                .width('100%')
+              Text(`版本 ${APP_VERSION}`)
+                .fontSize(12)
+                .fontColor('#8F93A0')
+                .width('100%')
+              Text('免责声明')
+                .fontSize(15)
+                .fontWeight(FontWeight.Medium)
+                .fontColor('#FFFFFF')
+                .width('100%')
+                .margin({ top: 10 })
+              Text('本应用是本地 XAP 兼容运行环境，不包含任何游戏本体、游戏资源或账号服务。游戏名称、图标和内容由你导入的 XAP 提供，相关商标和版权归其各自权利人所有。')
+                .fontSize(13)
+                .fontColor('#B9BBC6')
+                .lineHeight(20)
+                .width('100%')
+              Text('本应用与任何平台、游戏开发商或发行商没有关联，也未获得其官方认可或授权。')
+                .fontSize(13)
+                .fontColor('#B9BBC6')
+                .lineHeight(20)
+                .width('100%')
+              Text('请仅导入你合法拥有并有权使用的 XAP 文件。本应用不提供游戏下载、XAP 解密或绕过技术措施的功能。')
+                .fontSize(13)
+                .fontColor('#B9BBC6')
+                .lineHeight(20)
+                .width('100%')
+              Text('开源组件')
+                .fontSize(15)
+                .fontWeight(FontWeight.Medium)
+                .fontColor('#FFFFFF')
+                .width('100%')
+                .margin({ top: 10 })
+              Text('本应用包含 FNA、FNA3D、Mono、SDL2、FAudio、Theorafile、LLVM libc++ 等第三方组件。各组件的版权和许可证见仓库 THIRD_PARTY_NOTICES.md 与 third_party/licenses/。部分兼容层组件的授权信息也以该清单为准。')
+                .fontSize(13)
+                .fontColor('#B9BBC6')
+                .lineHeight(20)
+                .width('100%')
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
+            .padding({ bottom: 24 })
+          }
+          .width('100%')
+          .layoutWeight(1)
+          .margin({ top: 12 })
+          .backgroundColor('#111318')
+          .padding(16)
+          .borderRadius(16)
+          .scrollBar(BarState.Auto)
+        }
+        .width('100%')
+        .height('100%')
+        .padding({ left: 16, right: 16, top: 14 })
         .backgroundColor('#0E0F14')
       }
 
@@ -1012,7 +1115,7 @@ struct Index {
               .fontSize(15)
               .fontWeight(FontWeight.Medium)
               .fontColor('#FFFFFF')
-            Text('首次导入需要解压游戏并修补程序集，请稍候')
+            Text('首次导入需要准备运行环境，请稍候')
               .fontSize(12)
               .fontColor('#8F93A0')
               .textAlign(TextAlign.Center)

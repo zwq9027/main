@@ -1,8 +1,8 @@
 {
   "string": [
-    { "name": "module_desc", "value": "WPR XAP runner for HarmonyOS" },
-    { "name": "EntryAbility_desc", "value": "Run Windows Phone 7/8 XNA games on HarmonyOS" },
-    { "name": "EntryAbility_label", "value": "WPR for HarmonyOS" },
-    { "name": "app_name", "value": "WPR for HarmonyOS" }
+    { "name": "module_desc", "value": "本地 XAP 兼容运行环境（HarmonyOS）" },
+    { "name": "EntryAbility_desc", "value": "在本机导入并运行你拥有的 WP7/WP8 XAP 文件" },
+    { "name": "EntryAbility_label", "value": "XAP 运行器" },
+    { "name": "app_name", "value": "XAP 运行器" }
   ]
 }

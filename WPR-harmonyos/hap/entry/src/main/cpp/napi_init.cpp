@@ -106,7 +106,7 @@ static std::string g_fnaStatus = "FNA not started";
 
 static std::mutex g_wprStateMutex;
 static bool g_wprRunning = false;
-static std::string g_wprStatus = "WPR not started";
+static std::string g_wprStatus = "尚未启动";
 
 static std::mutex g_logMutex;
 static std::string g_logPath;
@@ -686,7 +686,7 @@ napi_value GetFnaStatus(napi_env env, napi_callback_info info) {
 }
 
 static std::string managedExceptionText(void* exc) {
-    std::string msg = "WPR managed exception";
+    std::string msg = "运行异常";
     if (!exc) {
         return msg;
     }
@@ -863,15 +863,15 @@ static std::string startWprSession(WprStartMode mode,
     {
         std::lock_guard<std::mutex> lock(g_wprStateMutex);
         if (g_wprRunning) {
-            return "WPR already running";
+            return "已有任务正在运行";
         }
         g_wprRunning = true;
         if (installOnly) {
-            g_wprStatus = "WPR importing XAP...";
+            g_wprStatus = "正在导入 XAP…";
         } else if (runXap) {
-            g_wprStatus = "WPR installing/starting XAP...";
+            g_wprStatus = "正在准备 XAP…";
         } else {
-            g_wprStatus = "WPR starting...";
+            g_wprStatus = "正在启动…";
         }
     }
     appendNativeLog("[wpr] " + g_wprStatus);
@@ -911,14 +911,14 @@ static std::string startWprSession(WprStartMode mode,
         std::string error;
         if (!ensureMonoInitialized(assemblyPath.c_str(), error)) {
             clearWprRunning();
-            setWprStatus("WPR init failed: " + error);
+            setWprStatus("初始化失败: " + error);
             return;
         }
         appendNativeLog("WPR Mono initialized");
         void* assembly = g_assembly_open(assemblyPath.c_str(), nullptr);
         if (!assembly) {
             clearWprRunning();
-            setWprStatus("WPR mono_assembly_open failed");
+            setWprStatus("运行库加载失败");
             return;
         }
         appendNativeLog("WPR assembly opened");
@@ -928,15 +928,15 @@ static std::string startWprSession(WprStartMode mode,
         void* method = klass ? g_get_method(klass, methodName, 0) : nullptr;
         if (!method) {
             clearWprRunning();
-            setWprStatus(std::string("WPR WprHarmonyHost.") + methodName + " not found");
+            setWprStatus(std::string("内部组件缺失: ") + methodName);
             return;
         }
         if (installOnly) {
-            setWprStatus("WPR importing/patching XAP (interpreter, please wait)...");
+            setWprStatus("正在准备 XAP（首次导入可能需要一些时间）…");
         } else if (runXap) {
-            setWprStatus("WPR installing/patching XAP (interpreter, please wait)...");
+            setWprStatus("正在准备 XAP（首次启动可能需要一些时间）…");
         } else {
-            setWprStatus("WPR running");
+            setWprStatus("正在运行");
         }
         void* exc = nullptr;
         void* result = g_runtime_invoke(method, nullptr, nullptr, &exc);
@@ -945,19 +945,19 @@ static std::string startWprSession(WprStartMode mode,
             setWprStatus(managedExceptionText(exc));
         } else if (!result) {
             clearWprRunning();
-            setWprStatus("WPR method returned null");
+            setWprStatus("内部调用返回空");
         } else {
             int code = *static_cast<int*>(g_unbox(result));
             clearWprRunning();
-            setWprStatus(installOnly ? ("WPR install finished, result=" + std::to_string(code))
-                                     : ("WPR exited, result=" + std::to_string(code)));
+            setWprStatus(installOnly ? ("导入完成，结果=" + std::to_string(code))
+                                     : ("运行结束，结果=" + std::to_string(code)));
         }
     }).detach();
 
     if (installOnly) {
         return "XAP import started";
     }
-    return runXap ? "XAP install/run started" : "WPR start requested";
+    return runXap ? "XAP install/run started" : "XAP start requested";
 }
 
 napi_value RunWpr(napi_env env, napi_callback_info info) {
