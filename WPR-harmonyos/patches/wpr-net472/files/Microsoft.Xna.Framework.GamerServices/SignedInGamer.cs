@@ -57,48 +57,14 @@ namespace Microsoft.Xna.Framework.GamerServices
 
         public IAsyncResult BeginGetAchievements(AsyncCallback? callback, Object? asyncState)
         {
-            return Task.Run(async () =>
+            // This HAP intentionally ships no SQLite/EF native database. Do not
+            // even try to open AchievementContext: the failed SQLite load and
+            // huge EF exception stack cause significant GC/thread churn while the
+            // game is loading content on another thread. Achievements are optional
+            // for running a game, so complete immediately with an empty list.
+            return Task.Run(() =>
             {
                 AchievementCollection collection = new AchievementCollection();
-                try
-                {
-                    List<Achievement> achievementStored = await AchievementContext.Current!.Achievements!
-                        .Where(x => x.OwnProductId == Application.Current.ProductId)
-                        .ToListAsync();
-
-                    if (achievementStored.Count == 0)
-                    {
-                        collection = await TrueAchievements.Scraper.QueryAchievements(Application.Current!.ProductId!);
-                        if (collection.Count != 0)
-                        {
-                            await AchievementContext.Current!.Achievements!.AddRangeAsync(collection.ToArray());
-                            await AchievementContext.Current!.SaveChangesAsync();
-                        }
-                    }
-                    else
-                    {
-                        foreach (Achievement achiQueried in achievementStored)
-                        {
-                            collection.Add(achiQueried);
-                        }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    // Our HarmonyOS HAP deliberately does not ship the EF/SQLite
-                    // native database. Achievements are optional for running the
-                    // game, so degrade to an empty list instead of faulting a
-                    // background Task (which terminates the game process).
-                    try
-                    {
-                        Log.Error(LogCategory.GamerServices, $"Achievement database unavailable; continuing without achievements:\n{ex}");
-                    }
-                    catch
-                    {
-                    }
-                    collection = new AchievementCollection();
-                }
-
                 if (callback != null)
                 {
                     var completeSource = new TaskCompletionSource<AchievementCollection>(asyncState);
@@ -111,7 +77,6 @@ namespace Microsoft.Xna.Framework.GamerServices
 
         public AchievementCollection EndGetAchievements(IAsyncResult result)
         {
-            Log.Error(LogCategory.GamerServices, "Result!");
             Task<AchievementCollection>? collectResult = result as Task<AchievementCollection>;
             return collectResult!.GetAwaiter().GetResult();
         }
@@ -121,69 +86,15 @@ namespace Microsoft.Xna.Framework.GamerServices
         public IAsyncResult BeginAwardAchievement(string achievementKey, AsyncCallback callback,
             object state)
         {
-            return Task.Run(async () =>
+            // No achievement database in this HAP; complete as a no-op.
+            return Task.Run(() =>
             {
-                try
-                {
-                    List<Achievement> achievements = await AchievementContext.Current!.Achievements!
-                        .Where(x => (x.OwnProductId == Application.Current.ProductId) && (x.Key == achievementKey))
-                        .ToListAsync();
-
-                    if (achievements.Count > 1)
-                    {
-                        Log.Warn(LogCategory.GamerServices, $"More then two achievements with key {achievementKey} exists!");
-                    }
-
-                    if (achievements.Count != 0)
-                    {
-                        foreach (Achievement achievement in achievements)
-                        {
-                            if (achievement.IsEarned)
-                            {
-                                continue;
-                            }
-
-                            achievement.IsEarned = true;
-                            achievement.EarnedOnline = true;
-                            achievement.EarnedDateTime = DateTime.Now;
-                        }
-
-                        try
-                        {
-                            await NativeUI.NotificationManager.ShowNotification(new DesktopNotifications.Notification()
-                            {
-                                Title = Properties.Resources.AchievementUnlocked,
-                                Body = $"{achievements[0].GamerScore}G - {achievements[0].Name}",
-                                ImagePath = Configuration.Current!.DataPath(achievements[0]._IconPath),
-                                SoundUri = "AchievementUnlocked"
-                            }, DateTime.Now + TimeSpan.FromDays(1));
-                        }
-                        catch (Exception ex)
-                        {
-                            Log.Error(LogCategory.GamerServices, $"Fail to display Achievement notification with exception:\n {ex}");
-                        }
-                    }
-
-                    await AchievementContext.Current!.SaveChangesAsync();
-                }
-                catch (Exception ex)
-                {
-                    try
-                    {
-                        Log.Error(LogCategory.GamerServices, $"Achievement award ignored (database unavailable):\n{ex}");
-                    }
-                    catch
-                    {
-                    }
-                }
-
                 if (callback != null)
                 {
                     TaskCompletionSource<bool> source = new TaskCompletionSource<bool>(state);
                     source.SetResult(true);
                     callback(source.Task);
                 }
-
                 return Task.CompletedTask;
             });
         }

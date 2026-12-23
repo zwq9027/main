@@ -4,10 +4,11 @@ import zlib from '@ohos.zlib';
 import picker from '@ohos.file.picker';
 import image from '@ohos.multimedia.image';
 import pasteboard from '@ohos.pasteboard';
+import window from '@ohos.window';
 
-const APP_VERSION = '1.1.3';
+const APP_VERSION = '1.2.0';
 const FNA_RUNTIME_ZIP = 'fna_runtime.zip';
-const FNA_RUNTIME_REV = '1.1.3';
+const FNA_RUNTIME_REV = '1.2.0';
 const FNA_DIR_NAME = 'fna';
 
 interface GameInfo {
@@ -308,6 +309,7 @@ struct Index {
   @State copyMessage: string = '';
   @State hasFailure: boolean = false;
   @State loadingGame: boolean = false;
+  @State gameViewMounted: boolean = false;
 
   private gameSessionActive: boolean = false;
 
@@ -334,6 +336,7 @@ struct Index {
 
   private async initialize(): Promise<void> {
     this.loadingGames = true;
+    this.setPlayOrientation(false);
     clearLogsForRuntimeUpgrade();
     try {
       await stageFnaRuntime();
@@ -413,11 +416,38 @@ struct Index {
     }
   }
 
+  private async setPlayOrientation(landscape: boolean): Promise<void> {
+    try {
+      const win: window.Window = await window.getLastWindow(getContext());
+      await win.setPreferredOrientation(landscape ? window.Orientation.LANDSCAPE : window.Orientation.PORTRAIT);
+    } catch (e) {
+      appendStageLog(`set orientation failed: ${JSON.stringify(e)}`);
+    }
+  }
+
+  private async waitForPlayOrientation(landscape: boolean): Promise<void> {
+    try {
+      const win: window.Window = await window.getLastWindow(getContext());
+      for (let i = 0; i < 40; i++) {
+        const rect = win.getWindowProperties().windowRect;
+        if ((landscape && rect.width > rect.height) || (!landscape && rect.height > rect.width)) {
+          return;
+        }
+        await sleep(50);
+      }
+      appendStageLog(`orientation wait timed out (landscape=${landscape})`);
+    } catch (e) {
+      appendStageLog(`orientation query failed: ${JSON.stringify(e)}`);
+    }
+  }
+
   private finishGame(status: string): void {
     this.gameSessionActive = false;
+    this.gameViewMounted = false;
     this.page = 'library';
     this.loadingGame = false;
     this.touchEventLogged = false;
+    this.setPlayOrientation(false);
     if (status.startsWith('WPR exited, result=')) {
       const code: number = Number(status.substring('WPR exited, result='.length));
       if (code !== 0) {
@@ -445,8 +475,16 @@ struct Index {
       this.touchEventLogged = false;
       this.gameSessionActive = false;
       this.loadingGame = true;
+      this.gameViewMounted = false;
       this.controller.reset();
       this.page = 'game';
+
+      // XNA games default to landscape (WPR's Android GameActivity does the
+      // same). The library itself stays portrait. Change orientation before
+      // mounting the XComponent so FNA receives a landscape surface.
+      await this.setPlayOrientation(true);
+      await this.waitForPlayOrientation(true);
+      this.gameViewMounted = true;
 
       // The XComponent is only mounted on the game page. Wait for its native
       // surface before starting WPR/SDL; otherwise the game would be handed a
@@ -454,9 +492,11 @@ struct Index {
       const ready: boolean = await this.waitForSurface();
       if (!ready) {
         this.gameSessionActive = false;
+        this.gameViewMounted = false;
         this.page = 'library';
         this.loadingGame = false;
         this.statusMessage = '游戏画面初始化失败，请重试';
+        this.setPlayOrientation(false);
         return;
       }
 
@@ -471,17 +511,21 @@ struct Index {
       appendStageLog(`runWpr(${game.ProductId}) returned: ${result}`);
       if (result.indexOf('start requested') < 0) {
         this.gameSessionActive = false;
+        this.gameViewMounted = false;
         this.page = 'library';
         this.loadingGame = false;
         this.statusMessage = `无法启动：${result}`;
+        this.setPlayOrientation(false);
         return;
       }
       this.gameSessionActive = true;
     } catch (err) {
       this.gameSessionActive = false;
+      this.gameViewMounted = false;
       this.page = 'library';
       this.loadingGame = false;
       this.statusMessage = `启动失败：${JSON.stringify(err)}`;
+      this.setPlayOrientation(false);
     }
   }
 
@@ -647,7 +691,7 @@ struct Index {
 
   build() {
     Stack() {
-      if (this.page === 'game') {
+      if (this.page === 'game' && this.gameViewMounted) {
         Stack() {
           XComponent({ type: XComponentType.SURFACE, controller: this.controller })
             .width('100%')

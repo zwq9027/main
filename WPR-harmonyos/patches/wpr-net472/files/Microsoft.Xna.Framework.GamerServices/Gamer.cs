@@ -31,10 +31,10 @@ namespace Microsoft.Xna.Framework.GamerServices
 
         public IAsyncResult BeginGetProfile(AsyncCallback callback, object asyncState)
         {
-            return Task.Run(async () =>
+            // Return a valid profile without touching EF/SQLite. The game only
+            // needs a profile object to display; a local default is sufficient.
+            return Task.Run(() =>
             {
-                // Provide a valid profile even when the optional achievement
-                // database (EF/SQLite) is unavailable in the HarmonyOS HAP.
                 GamerProfile profile = new GamerProfile
                 {
                     GamerZone = GamerZone.Underground,
@@ -42,30 +42,12 @@ namespace Microsoft.Xna.Framework.GamerServices
                     Reputation = 100.0f,
                     Motto = ""
                 };
-                try
-                {
-                    var earnedIte = AchievementContext.Current.Achievements!.Where(a => a.IsEarned);
-                    profile.TotalAchievements = await earnedIte.CountAsync();
-                    profile.GamerScore = await earnedIte.SumAsync(a => a.GamerScore);
-                }
-                catch (Exception ex)
-                {
-                    try
-                    {
-                        Log.Error(LogCategory.GamerServices, $"Profile database unavailable; using defaults:\n{ex}");
-                    }
-                    catch
-                    {
-                    }
-                }
-
                 if (callback != null)
                 {
                     TaskCompletionSource<GamerProfile> source = new TaskCompletionSource<GamerProfile>(asyncState);
                     source.SetResult(profile);
                     callback(source.Task);
                 }
-
                 return profile;
             });
         }
