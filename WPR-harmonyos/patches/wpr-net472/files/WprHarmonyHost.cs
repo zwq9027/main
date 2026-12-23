@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Xml;
+using Mono.Cecil;
 using Newtonsoft.Json;
 using WPR.Common;
 using WPR.Models;
@@ -29,6 +30,12 @@ namespace WPR
     // ApplicationLaunch.Start.
     public static class WprHarmonyHost
     {
+        private sealed class XnaCandidate
+        {
+            public string File = "";
+            public string Type = "";
+        }
+
         private const string AppInfoFileName = "last_app.json";
         private const string HostLogFileName = "wpr_host.log";
 
@@ -100,26 +107,213 @@ namespace WPR
             }
         }
 
+        private static string? FindFileCaseInsensitive(string dir, string fileName, SearchOption searchOption)
+        {
+            try
+            {
+                if (!Directory.Exists(dir))
+                {
+                    return null;
+                }
+                List<string> matches = new List<string>();
+                foreach (string path in Directory.EnumerateFiles(dir, "*", searchOption))
+                {
+                    if (string.Equals(Path.GetFileName(path), fileName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        matches.Add(path);
+                    }
+                }
+                if (matches.Count == 0)
+                {
+                    return null;
+                }
+                matches.Sort((a, b) => a.Length.CompareTo(b.Length));
+                return matches[0];
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static string FindAppRoot(string extractedDir)
+        {
+            string? wm = FindFileCaseInsensitive(extractedDir, "WMAppManifest.xml", SearchOption.TopDirectoryOnly);
+            if (wm == null)
+            {
+                wm = FindFileCaseInsensitive(extractedDir, "WMAppManifest.xml", SearchOption.AllDirectories);
+            }
+            return wm == null ? extractedDir : (Path.GetDirectoryName(wm) ?? extractedDir);
+        }
+
+        private static string BuildDirectorySummary(string dir)
+        {
+            try
+            {
+                string[] entries = Directory.GetFileSystemEntries(dir);
+                Array.Sort(entries, StringComparer.OrdinalIgnoreCase);
+                int limit = Math.Min(entries.Length, 20);
+                List<string> names = new List<string>();
+                for (int i = 0; i < limit; i++)
+                {
+                    string name = Path.GetFileName(entries[i]);
+                    if (Directory.Exists(entries[i]))
+                    {
+                        name += "/";
+                    }
+                    names.Add(name);
+                }
+                string summary = string.Join(" ", names);
+                if (entries.Length > limit)
+                {
+                    summary += " ...";
+                }
+                return summary;
+            }
+            catch
+            {
+                return "(could not list directory)";
+            }
+        }
+
+        private static void LogDirectoryDetails(string dir, string label)
+        {
+            Log(label + " root files: " + BuildDirectorySummary(dir));
+            try
+            {
+                int found = 0;
+                string prefix = dir.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal)
+                    ? dir : dir + Path.DirectorySeparatorChar;
+                foreach (string path in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+                {
+                    string name = Path.GetFileName(path);
+                    if (name.IndexOf("manifest", StringComparison.OrdinalIgnoreCase) < 0)
+                    {
+                        continue;
+                    }
+                    string relative = path.StartsWith(prefix, StringComparison.Ordinal) ? path.Substring(prefix.Length) : path;
+                    Log(label + " manifest candidate: " + relative);
+                    found++;
+                    if (found >= 20)
+                    {
+                        break;
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private static bool TryInferXnaEntryPoint(string appRoot, out string assemblyFile, out string entryType, out string error)
+        {
+            assemblyFile = "";
+            entryType = "";
+            error = "";
+            List<XnaCandidate> candidates = new List<XnaCandidate>();
+            try
+            {
+                foreach (string path in Directory.EnumerateFiles(appRoot, "*", SearchOption.TopDirectoryOnly))
+                {
+                    if (!path.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                    string fileName = Path.GetFileName(path);
+                    if (fileName.StartsWith("Microsoft.Xna.Framework", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(fileName, "FNA.dll", StringComparison.OrdinalIgnoreCase) ||
+                        fileName.StartsWith("WPR.", StringComparison.OrdinalIgnoreCase) ||
+                        fileName.StartsWith("System.", StringComparison.OrdinalIgnoreCase) ||
+                        fileName.StartsWith("Mono.", StringComparison.OrdinalIgnoreCase) ||
+                        fileName.StartsWith("Newtonsoft.", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(fileName, "mscorlib.dll", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(fileName, "netstandard.dll", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                    try
+                    {
+                        using (AssemblyDefinition assembly = AssemblyDefinition.ReadAssembly(path))
+                        {
+                            foreach (TypeDefinition type in assembly.MainModule.Types)
+                            {
+                                if (!type.IsClass || type.IsAbstract || type.HasGenericParameters || !type.IsPublic)
+                                {
+                                    continue;
+                                }
+                                if (type.BaseType == null ||
+                                    !string.Equals(type.BaseType.FullName, "Microsoft.Xna.Framework.Game", StringComparison.Ordinal))
+                                {
+                                    continue;
+                                }
+                                bool hasPublicCtor = false;
+                                foreach (MethodDefinition method in type.Methods)
+                                {
+                                    if (method.IsConstructor && !method.IsStatic && method.IsPublic && method.Parameters.Count == 0)
+                                    {
+                                        hasPublicCtor = true;
+                                        break;
+                                    }
+                                }
+                                if (!hasPublicCtor)
+                                {
+                                    continue;
+                                }
+                                candidates.Add(new XnaCandidate { File = path, Type = type.FullName });
+                            }
+                        }
+                    }
+                    catch
+                    {
+                        // Native or otherwise unreadable DLLs are not candidates.
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                error = "could not scan assemblies: " + ex.Message;
+                return false;
+            }
+
+            if (candidates.Count == 0)
+            {
+                error = "no public XNA Game subclass with a parameterless constructor was found";
+                return false;
+            }
+
+            candidates.Sort((a, b) => string.CompareOrdinal(a.File, b.File));
+            foreach (XnaCandidate candidate in candidates)
+            {
+                Log("INSTALL inferred candidate " + Path.GetFileName(candidate.File) + " : " + candidate.Type);
+            }
+            assemblyFile = Path.GetFileName(candidates[0].File);
+            entryType = candidates[0].Type;
+            Log("INSTALL inferred entry " + assemblyFile + " : " + entryType);
+            return true;
+        }
+
         private static bool ReadAppInfo(string dir, out WprHarmonyAppInfo info, out string error)
         {
             info = new WprHarmonyAppInfo();
             error = "";
 
-            string wmPath = Path.Combine(dir, "WMAppManifest.xml");
-            string appPath = Path.Combine(dir, "AppManifest.xaml");
-            if (!File.Exists(wmPath))
+            string? wmPath = FindFileCaseInsensitive(dir, "WMAppManifest.xml", SearchOption.TopDirectoryOnly);
+            if (wmPath == null)
             {
-                error = "WMAppManifest.xml is missing";
-                return false;
-            }
-            if (!File.Exists(appPath))
-            {
-                error = "AppManifest.xaml is missing";
+                error = "WMAppManifest.xml is missing; root files: " + BuildDirectorySummary(dir);
                 return false;
             }
 
             XmlDocument wm = new XmlDocument();
-            wm.Load(wmPath);
+            try
+            {
+                wm.Load(wmPath);
+            }
+            catch (Exception ex)
+            {
+                error = "WMAppManifest.xml is invalid: " + ex.Message;
+                return false;
+            }
             XmlElement? appNode = wm.SelectSingleNode("//App") as XmlElement;
             if (appNode == null)
             {
@@ -143,72 +337,7 @@ namespace WPR
             if (!Enum.TryParse<ApplicationType>(runtimeType, true, out parsedType) ||
                 parsedType != ApplicationType.XNA)
             {
-                error = "unsupported RuntimeType: " + runtimeType;
-                return false;
-            }
-
-            XmlDocument appManifest = new XmlDocument();
-            appManifest.Load(appPath);
-            XmlElement? deployment = appManifest.DocumentElement;
-            if (deployment == null)
-            {
-                error = "AppManifest.xaml has no root element";
-                return false;
-            }
-
-            string entryAssembly = deployment.GetAttribute("EntryPointAssembly");
-            string entryType = deployment.GetAttribute("EntryPointType");
-            if (string.IsNullOrEmpty(entryAssembly) || string.IsNullOrEmpty(entryType))
-            {
-                error = "AppManifest.xaml is missing EntryPointAssembly/EntryPointType";
-                return false;
-            }
-
-            XmlNamespaceManager nsmgr = new XmlNamespaceManager(appManifest.NameTable);
-            nsmgr.AddNamespace("a", "http://schemas.microsoft.com/client/2007/deployment");
-            XmlNodeList? parts = appManifest.SelectNodes("//a:Deployment.Parts//a:AssemblyPart", nsmgr);
-            if (parts == null)
-            {
-                error = "AppManifest.xaml has no Deployment.Parts";
-                return false;
-            }
-
-            string entrySource = "";
-            string wanted = Path.GetFileNameWithoutExtension(entryAssembly);
-            foreach (XmlNode node in parts)
-            {
-                XmlElement? part = node as XmlElement;
-                if (part == null)
-                {
-                    continue;
-                }
-                string partName = "";
-                string partSource = "";
-                foreach (XmlAttribute attribute in part.Attributes)
-                {
-                    if (attribute.LocalName == "Name")
-                    {
-                        partName = attribute.Value;
-                    }
-                    else if (attribute.LocalName == "Source")
-                    {
-                        partSource = attribute.Value;
-                    }
-                }
-                if (string.IsNullOrEmpty(partSource))
-                {
-                    continue;
-                }
-                if (partName == entryAssembly ||
-                    Path.GetFileNameWithoutExtension(partName) == wanted)
-                {
-                    entrySource = partSource;
-                    break;
-                }
-            }
-            if (string.IsNullOrEmpty(entrySource))
-            {
-                error = "entry assembly part not found: " + entryAssembly;
+                error = "unsupported RuntimeType: " + runtimeType + " (WPR runs XNA apps only)";
                 return false;
             }
 
@@ -219,13 +348,132 @@ namespace WPR
                 iconPath = iconNode.InnerText;
             }
 
+            string entryAssembly = "";
+            string entryType = "";
+            string entrySource = "";
+            string manifestError = "";
+
+            string? appPath = FindFileCaseInsensitive(dir, "AppManifest.xaml", SearchOption.TopDirectoryOnly);
+            if (appPath == null)
+            {
+                appPath = FindFileCaseInsensitive(dir, "AppManifest.xml", SearchOption.TopDirectoryOnly);
+            }
+
+            if (appPath == null)
+            {
+                manifestError = "AppManifest.xaml is missing";
+            }
+            else
+            {
+                try
+                {
+                    XmlDocument appManifest = new XmlDocument();
+                    appManifest.Load(appPath);
+                    XmlElement? deployment = appManifest.DocumentElement;
+                    if (deployment == null)
+                    {
+                        manifestError = Path.GetFileName(appPath) + " has no root element";
+                    }
+                    else
+                    {
+                        entryAssembly = deployment.GetAttribute("EntryPointAssembly");
+                        entryType = deployment.GetAttribute("EntryPointType");
+                        if (string.IsNullOrEmpty(entryAssembly) || string.IsNullOrEmpty(entryType))
+                        {
+                            manifestError = Path.GetFileName(appPath) + " is missing EntryPointAssembly/EntryPointType";
+                        }
+                        else
+                        {
+                            XmlNamespaceManager nsmgr = new XmlNamespaceManager(appManifest.NameTable);
+                            nsmgr.AddNamespace("a", "http://schemas.microsoft.com/client/2007/deployment");
+                            XmlNodeList? parts = appManifest.SelectNodes("//a:Deployment.Parts//a:AssemblyPart", nsmgr);
+                            if (parts == null || parts.Count == 0)
+                            {
+                                parts = appManifest.GetElementsByTagName("AssemblyPart");
+                            }
+                            if (parts == null || parts.Count == 0)
+                            {
+                                manifestError = Path.GetFileName(appPath) + " has no Deployment.Parts";
+                            }
+                            else
+                            {
+                                string wanted = Path.GetFileNameWithoutExtension(entryAssembly);
+                                foreach (XmlNode node in parts)
+                                {
+                                    XmlElement? part = node as XmlElement;
+                                    if (part == null)
+                                    {
+                                        continue;
+                                    }
+                                    string partName = "";
+                                    string partSource = "";
+                                    foreach (XmlAttribute attribute in part.Attributes)
+                                    {
+                                        if (attribute.LocalName == "Name")
+                                        {
+                                            partName = attribute.Value;
+                                        }
+                                        else if (attribute.LocalName == "Source")
+                                        {
+                                            partSource = attribute.Value;
+                                        }
+                                    }
+                                    if (string.IsNullOrEmpty(partSource))
+                                    {
+                                        continue;
+                                    }
+                                    if (string.Equals(partName, entryAssembly, StringComparison.OrdinalIgnoreCase) ||
+                                        string.Equals(Path.GetFileNameWithoutExtension(partName), wanted, StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        entrySource = partSource;
+                                        break;
+                                    }
+                                }
+                                if (string.IsNullOrEmpty(entrySource))
+                                {
+                                    manifestError = "entry assembly part not found: " + entryAssembly;
+                                }
+                            }
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    manifestError = Path.GetFileName(appPath) + " parse error: " + ex.Message;
+                }
+            }
+
+            string finalAssembly = "";
+            string finalEntry = "";
+            if (string.IsNullOrEmpty(manifestError))
+            {
+                finalAssembly = AssemblyNameStandardization.Process(entrySource);
+                finalEntry = entryType;
+            }
+            else
+            {
+                LogDirectoryDetails(dir, "INSTALL " + manifestError);
+                string inferredAssembly;
+                string inferredEntry;
+                string inferError;
+                if (TryInferXnaEntryPoint(dir, out inferredAssembly, out inferredEntry, out inferError))
+                {
+                    finalAssembly = inferredAssembly;
+                    finalEntry = inferredEntry;
+                    Log("INSTALL NOTE: " + manifestError + "; inferred entry " + finalAssembly + " : " + finalEntry);
+                }
+                else
+                {
+                    error = manifestError + "; " + inferError + "; root files: " + BuildDirectorySummary(dir);
+                    return false;
+                }
+            }
+
             info = new WprHarmonyAppInfo
             {
                 ProductId = productId,
-                // The patcher may rename assemblies whose names contain exotic
-                // characters; mirror its standardized file name here.
-                Assembly = AssemblyNameStandardization.Process(entrySource),
-                EntryPoint = entryType,
+                Assembly = finalAssembly,
+                EntryPoint = finalEntry,
                 Name = title,
                 Author = appNode.GetAttribute("Author"),
                 Publisher = appNode.GetAttribute("Publisher"),
@@ -261,8 +509,13 @@ namespace WPR
         private static bool InstallFromExtractedDirectory(string extractedDir, out WprHarmonyAppInfo info)
         {
             info = new WprHarmonyAppInfo();
+            string appRoot = FindAppRoot(extractedDir);
             string error;
-            if (!ReadAppInfo(extractedDir, out info, out error))
+            if (!string.Equals(appRoot, extractedDir, StringComparison.Ordinal))
+            {
+                Log("INSTALL using nested app root: " + Path.GetFileName(appRoot));
+            }
+            if (!ReadAppInfo(appRoot, out info, out error))
             {
                 Log("INSTALL FAILED: " + error);
                 return false;
@@ -278,7 +531,7 @@ namespace WPR
                 {
                     Directory.Delete(productDir, true);
                 }
-                CopyDirectory(extractedDir, productDir);
+                CopyDirectory(appRoot, productDir);
                 Log("INSTALL copied entries");
 
                 ApplicationPatcher patcher = new ApplicationPatcher();

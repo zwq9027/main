@@ -3,9 +3,9 @@ import fs from '@ohos.file.fs';
 import zlib from '@ohos.zlib';
 import picker from '@ohos.file.picker';
 
-const APP_VERSION = '0.0.18';
+const APP_VERSION = '0.0.19';
 const FNA_RUNTIME_ZIP = 'fna_runtime.zip';
-const FNA_RUNTIME_REV = '0.0.17';
+const FNA_RUNTIME_REV = '0.0.19';
 const FNA_DIR_NAME = 'fna';
 
 function stageRawFile(name: string, destName?: string): string {
@@ -39,6 +39,50 @@ function readLogTail(name: string, maxChars: number): string {
   } catch (e) {
     return '(missing)';
   }
+}
+
+function truncateLog(name: string): void {
+  try {
+    const ctx = getContext();
+    const path = `${ctx.filesDir}/${name}`;
+    const file = fs.openSync(path, fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
+    fs.closeSync(file);
+  } catch (e) {
+    // Diagnostics only.
+  }
+}
+
+function resetWprRunLogs(): void {
+  truncateLog('wpr_host.log');
+  truncateLog('wpr_native.log');
+  truncateLog('fna_stage.log');
+}
+
+function resetFnaRunLogs(): void {
+  truncateLog('fna_managed.log');
+  truncateLog('fna_native.log');
+  truncateLog('fna_stage.log');
+}
+
+function findLastError(log: string): string {
+  const lines: string[] = log.split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line: string = lines[i];
+    if (line.indexOf('INSTALL FAILED') >= 0 ||
+        line.indexOf('INSTALL EXCEPTION') >= 0 ||
+        line.indexOf('INSTALL UNHANDLED') >= 0 ||
+        line.indexOf('LAUNCH EXCEPTION') >= 0 ||
+        line.indexOf('LAUNCH FAILED') >= 0 ||
+        line.indexOf('LAUNCH UNHANDLED') >= 0 ||
+        line.indexOf('RUN FAILED') >= 0 ||
+        line.indexOf('RUN UNHANDLED') >= 0 ||
+        line.indexOf('XAP failed') >= 0 ||
+        line.indexOf('chooseXapAndRun failed') >= 0 ||
+        line.indexOf('stage failed') >= 0) {
+      return line;
+    }
+  }
+  return '';
 }
 
 async function stageFnaRuntime(): Promise<string> {
@@ -145,6 +189,12 @@ struct Index {
       this.wprStatus = wpr.length > 400 ? `${wpr.substring(0, 400)}...` : wpr;
       const fna: string = wprinterp.getFnaStatus();
       this.fnaStatus = fna.length > 400 ? `${fna.substring(0, 400)}...` : fna;
+      if (wpr.startsWith('WPR exited') &&
+          (this.stageStatus.startsWith('Installing') ||
+           this.stageStatus.startsWith('Starting') ||
+           this.stageStatus.startsWith('Staging'))) {
+        this.stageStatus = 'WPR run finished';
+      }
     }, 1000);
   }
 
@@ -160,6 +210,7 @@ struct Index {
   }
 
   private async startFna(): Promise<void> {
+    resetFnaRunLogs();
     appendStageLog(`=== startFna ${new Date().toISOString()} ===`);
     if (!this.surfaceReady()) {
       this.stageStatus = 'FNA surface not ready yet';
@@ -186,6 +237,7 @@ struct Index {
   }
 
   private async chooseXapAndRun(): Promise<void> {
+    resetWprRunLogs();
     appendStageLog('=== chooseXapAndRun ===');
     if (!this.surfaceReady()) {
       this.stageStatus = 'Surface not ready yet';
@@ -202,6 +254,7 @@ struct Index {
         return;
       }
 
+      appendStageLog(`picked uri: ${uris[0]}`);
       this.stageStatus = 'Copying and extracting XAP...';
       const xapDir: string = await extractXap(uris[0]);
       appendStageLog(`xap extracted: ${xapDir}`);
@@ -230,6 +283,7 @@ struct Index {
   }
 
   private async runLastGame(): Promise<void> {
+    resetWprRunLogs();
     appendStageLog('=== runLastGame ===');
     if (!this.surfaceReady()) {
       this.stageStatus = 'Surface not ready yet';
@@ -259,6 +313,7 @@ struct Index {
   }
 
   private async runBuiltinTestXap(): Promise<void> {
+    resetWprRunLogs();
     appendStageLog('=== runBuiltinTestXap ===');
     if (!this.surfaceReady()) {
       this.stageStatus = 'Surface not ready yet';
@@ -296,6 +351,7 @@ struct Index {
   }
 
   private async runSelfTest(): Promise<void> {
+    resetWprRunLogs();
     try {
       this.stageStatus = 'Running WPR file self-test...';
       await stageFnaRuntime();
@@ -364,10 +420,20 @@ struct Index {
   }
 
   private showWprLog(): void {
-    const host = readLogTail('wpr_host.log', 4000);
+    const hostTail = readLogTail('wpr_host.log', 16000);
+    const host = hostTail.length > 4000 ? hostTail.substring(hostTail.length - 4000) : hostTail;
     const nativeLog = readLogTail('wpr_native.log', 2000);
-    const stage = readLogTail('fna_stage.log', 1200);
-    this.report = `--- WPR host ---\n${host}\n--- WPR native ---\n${nativeLog}\n--- stage ---\n${stage}`;
+    const stageAll = readLogTail('fna_stage.log', 4000);
+    const stage = stageAll.length > 1200 ? stageAll.substring(stageAll.length - 1200) : stageAll;
+    const hostError = findLastError(hostTail);
+    const stageError = findLastError(stageAll);
+    let prefix = '';
+    if (hostError.length > 0) {
+      prefix = `--- LAST ERROR ---\n${hostError}\n`;
+    } else if (stageError.length > 0) {
+      prefix = `--- LAST STAGE ERROR ---\n${stageError}\n`;
+    }
+    this.report = `${prefix}--- WPR host ---\n${host}\n--- WPR native ---\n${nativeLog}\n--- stage ---\n${stage}`;
   }
 
   private showFnaLog(): void {
