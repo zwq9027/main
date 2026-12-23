@@ -5,7 +5,7 @@ import picker from '@ohos.file.picker';
 import image from '@ohos.multimedia.image';
 import pasteboard from '@ohos.pasteboard';
 
-const APP_VERSION = '1.1.1';
+const APP_VERSION = '1.1.2';
 const FNA_RUNTIME_ZIP = 'fna_runtime.zip';
 const FNA_RUNTIME_REV = '1.1.1';
 const FNA_DIR_NAME = 'fna';
@@ -245,6 +245,12 @@ class FnaSurfaceController extends XComponentController {
       this.surfaceHeight = 0;
     }
   }
+
+  public reset(): void {
+    this.surfaceId = '';
+    this.surfaceWidth = 0;
+    this.surfaceHeight = 0;
+  }
 }
 
 @Component
@@ -302,6 +308,8 @@ struct Index {
   @State copyMessage: string = '';
   @State hasFailure: boolean = false;
   @State loadingGame: boolean = false;
+
+  private gameSessionActive: boolean = false;
 
   private controller: FnaSurfaceController = new FnaSurfaceController();
   private timerId: number = -1;
@@ -383,7 +391,7 @@ struct Index {
     } catch (e) {
       return;
     }
-    if (this.page !== 'game') {
+    if (this.page !== 'game' || !this.gameSessionActive) {
       return;
     }
     if (this.loadingGame && (status.startsWith('WPR running') ||
@@ -406,6 +414,7 @@ struct Index {
   }
 
   private finishGame(status: string): void {
+    this.gameSessionActive = false;
     this.page = 'library';
     this.loadingGame = false;
     this.touchEventLogged = false;
@@ -426,10 +435,6 @@ struct Index {
     if (this.importing || this.page === 'game') {
       return;
     }
-    if (!this.surfaceReady()) {
-      this.statusMessage = '游戏画面还没有准备好，请稍后再试';
-      return;
-    }
     try {
       await stageFnaRuntime();
       const ctx = getContext();
@@ -438,8 +443,23 @@ struct Index {
       this.hasFailure = false;
       this.statusMessage = '';
       this.touchEventLogged = false;
+      this.gameSessionActive = false;
       this.loadingGame = true;
+      this.controller.reset();
       this.page = 'game';
+
+      // The XComponent is only mounted on the game page. Wait for its native
+      // surface before starting WPR/SDL; otherwise the game would be handed a
+      // stale or empty surface id.
+      const ready: boolean = await this.waitForSurface();
+      if (!ready) {
+        this.gameSessionActive = false;
+        this.page = 'library';
+        this.loadingGame = false;
+        this.statusMessage = '游戏画面初始化失败，请重试';
+        return;
+      }
+
       const result: string = wprinterp.runWpr(
         runtimeDll,
         this.controller.surfaceId,
@@ -450,15 +470,29 @@ struct Index {
       );
       appendStageLog(`runWpr(${game.ProductId}) returned: ${result}`);
       if (result.indexOf('start requested') < 0) {
+        this.gameSessionActive = false;
         this.page = 'library';
         this.loadingGame = false;
         this.statusMessage = `无法启动：${result}`;
+        return;
       }
+      this.gameSessionActive = true;
     } catch (err) {
+      this.gameSessionActive = false;
       this.page = 'library';
       this.loadingGame = false;
       this.statusMessage = `启动失败：${JSON.stringify(err)}`;
     }
+  }
+
+  private async waitForSurface(): Promise<boolean> {
+    for (let i = 0; i < 100; i++) {
+      if (this.surfaceReady()) {
+        return true;
+      }
+      await sleep(50);
+    }
+    return this.surfaceReady();
   }
 
   private async waitForInstall(): Promise<string> {
@@ -613,13 +647,13 @@ struct Index {
 
   build() {
     Stack() {
-      Stack() {
-        XComponent({ type: XComponentType.SURFACE, controller: this.controller })
-          .width('100%')
-          .height('100%')
-          .backgroundColor('#000000')
+      if (this.page === 'game') {
+        Stack() {
+          XComponent({ type: XComponentType.SURFACE, controller: this.controller })
+            .width('100%')
+            .height('100%')
+            .backgroundColor('#000000')
 
-        if (this.page === 'game') {
           Column()
             .width('100%')
             .height('100%')
@@ -629,18 +663,18 @@ struct Index {
               this.handleTouch(event);
             })
         }
+        .width('100%')
+        .height('100%')
+        .onAreaChange((oldValue: Area, newValue: Area) => {
+          const w: number = Number(newValue.width);
+          const h: number = Number(newValue.height);
+          if (w > 0 && h > 0 && (w !== this.touchWidth || h !== this.touchHeight)) {
+            this.touchWidth = w;
+            this.touchHeight = h;
+            appendStageLog(`stack area ${w}x${h}`);
+          }
+        })
       }
-      .width('100%')
-      .height('100%')
-      .onAreaChange((oldValue: Area, newValue: Area) => {
-        const w: number = Number(newValue.width);
-        const h: number = Number(newValue.height);
-        if (w > 0 && h > 0 && (w !== this.touchWidth || h !== this.touchHeight)) {
-          this.touchWidth = w;
-          this.touchHeight = h;
-          appendStageLog(`stack area ${w}x${h}`);
-        }
-      })
 
       if (this.page === 'library') {
         Column() {
@@ -839,7 +873,6 @@ struct Index {
         .height('100%')
         .padding({ left: 18, right: 18, top: 14 })
         .backgroundColor('#0E0F14')
-        .hitTestBehavior(HitTestMode.Block)
       }
 
       if (this.page === 'logs') {
@@ -905,7 +938,6 @@ struct Index {
         .height('100%')
         .padding({ left: 16, right: 16, top: 14, bottom: 12 })
         .backgroundColor('#0E0F14')
-        .hitTestBehavior(HitTestMode.Block)
       }
 
       if (this.page === 'game' && this.loadingGame) {
