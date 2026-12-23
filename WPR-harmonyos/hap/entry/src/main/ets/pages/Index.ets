@@ -6,9 +6,9 @@ import image from '@ohos.multimedia.image';
 import pasteboard from '@ohos.pasteboard';
 import window from '@ohos.window';
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.2.1';
 const FNA_RUNTIME_ZIP = 'fna_runtime.zip';
-const FNA_RUNTIME_REV = '1.2.0';
+const FNA_RUNTIME_REV = '1.2.1';
 const FNA_DIR_NAME = 'fna';
 
 interface GameInfo {
