@@ -54,15 +54,19 @@ for f in "$WPR_CORE"/*.dll; do
     cp "$f" "$STAGE/$base"
 done
 
-# Synthetic WP-style XAP used by the "Run built-in test XAP" diagnostics button.
-# Its entry assembly is the same FnaProbe.dll, so touching the surface during
-# the 20s animation validates both WPR's XAP pipeline and touch forwarding.
-TMP_XAP="$(mktemp -d "$TMP_DIR/test-xap.XXXXXX")"
-cp "$TEST_XAP_SRC/WMAppManifest.xml" "$TEST_XAP_SRC/AppManifest.xaml" "$FNA_GAME" "$TMP_XAP/"
-mkdir -p "$(dirname "$TEST_XAP")"
-rm -f "$TEST_XAP"
-(cd "$TMP_XAP" && zip -qr "$TEST_XAP" .)
-rm -rf "$TMP_XAP"
+# Synthetic test XAPs are for development diagnostics only; the release HAP
+# does not bundle them unless BUILD_TEST_XAP=1 is requested.
+if [ "${BUILD_TEST_XAP:-0}" = "1" ]; then
+    # Synthetic WP-style XAP used by the "Run built-in test XAP" diagnostics button.
+    # Its entry assembly is the same FnaProbe.dll, so touching the surface during
+    # the 20s animation validates both WPR's XAP pipeline and touch forwarding.
+    TMP_XAP="$(mktemp -d "$TMP_DIR/test-xap.XXXXXX")"
+    cp "$TEST_XAP_SRC/WMAppManifest.xml" "$TEST_XAP_SRC/AppManifest.xaml" "$FNA_GAME" "$TMP_XAP/"
+    mkdir -p "$(dirname "$TEST_XAP")"
+    rm -f "$TEST_XAP"
+    (cd "$TMP_XAP" && zip -qr "$TEST_XAP" .)
+    rm -rf "$TMP_XAP"
+fi
 
 mkdir -p "$(dirname "$OUT")"
 rm -f "$OUT"

@@ -3,7 +3,7 @@ import fs from '@ohos.file.fs';
 import zlib from '@ohos.zlib';
 import picker from '@ohos.file.picker';
 
-const APP_VERSION = '0.0.20';
+const APP_VERSION = '1.0.0';
 const FNA_RUNTIME_ZIP = 'fna_runtime.zip';
 const SAMPLE_XAP = 'sample_touchtaprandombal.xap';
 const FNA_RUNTIME_REV = '0.0.20';
@@ -176,7 +176,6 @@ struct Index {
   @State stageStatus: string = '';
   @State fnaStatus: string = 'FNA not started';
   @State wprStatus: string = 'WPR not started';
-  @State showDebug: boolean = false;
   @State touchStatus: string = 'touch: no event yet';
   private controller: FnaSurfaceController = new FnaSurfaceController();
   private timerId: number = -1;
@@ -487,7 +486,7 @@ struct Index {
 
   build() {
     Column() {
-      Text(`WPR -> HarmonyOS v${APP_VERSION}`)
+      Text(`WPR for HarmonyOS v${APP_VERSION}`)
         .fontSize(20)
         .fontWeight(FontWeight.Bold)
         .margin({ top: 16, bottom: 8 })
@@ -512,71 +511,6 @@ struct Index {
         .onClick(() => {
           this.showWprLog();
         })
-
-      Button(this.showDebug ? 'Hide diagnostics' : 'Diagnostics')
-        .width('50%')
-        .height(30)
-        .fontSize(12)
-        .margin({ bottom: 8 })
-        .onClick(() => {
-          this.showDebug = !this.showDebug;
-        })
-
-      if (this.showDebug) {
-        Button('Probe runtime')
-          .width('60%')
-          .height(32)
-          .fontSize(12)
-          .margin({ bottom: 6 })
-          .onClick(() => {
-            this.report = wprinterp.probeRuntime();
-          })
-
-        Button('Start FNA probe (SDL2)')
-          .width('60%')
-          .height(32)
-          .fontSize(12)
-          .margin({ bottom: 6 })
-          .onClick(() => {
-            this.startFna();
-          })
-
-        Button('Run built-in test XAP')
-          .width('60%')
-          .height(32)
-          .fontSize(12)
-          .margin({ bottom: 6 })
-          .onClick(() => {
-            this.runBuiltinTestXap();
-          })
-
-        Button('Run public XNA sample')
-          .width('60%')
-          .height(32)
-          .fontSize(12)
-          .margin({ bottom: 6 })
-          .onClick(() => {
-            this.runSampleXap();
-          })
-
-        Button('WPR file self-test')
-          .width('60%')
-          .height(32)
-          .fontSize(12)
-          .margin({ bottom: 6 })
-          .onClick(() => {
-            this.runSelfTest();
-          })
-
-        Button('Show FNA log')
-          .width('60%')
-          .height(32)
-          .fontSize(12)
-          .margin({ bottom: 8 })
-          .onClick(() => {
-            this.showFnaLog();
-          })
-      }
 
       Text(this.stageStatus)
         .fontSize(11)
@@ -608,14 +542,6 @@ struct Index {
       .backgroundColor('#1F1F1F')
       .padding(8)
       .margin({ bottom: 8 })
-
-      Text(this.touchStatus)
-        .fontSize(10)
-        .fontFamily('monospace')
-        .textAlign(TextAlign.Start)
-        .width('92%')
-        .maxLines(2)
-        .height(30)
 
       Stack() {
         XComponent({ type: XComponentType.SURFACE, controller: this.controller })

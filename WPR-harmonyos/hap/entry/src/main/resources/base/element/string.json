@@ -1,8 +1,8 @@
 {
   "string": [
-    { "name": "module_desc", "value": "WPR HarmonyOS interpreter probe" },
-    { "name": "EntryAbility_desc", "value": "WPR native port feasibility test" },
-    { "name": "EntryAbility_label", "value": "WPR Interp Probe" },
-    { "name": "app_name", "value": "WPR Interp" }
+    { "name": "module_desc", "value": "WPR XAP runner for HarmonyOS" },
+    { "name": "EntryAbility_desc", "value": "Run Windows Phone 7/8 XNA games on HarmonyOS" },
+    { "name": "EntryAbility_label", "value": "WPR for HarmonyOS" },
+    { "name": "app_name", "value": "WPR for HarmonyOS" }
   ]
 }
