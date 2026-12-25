@@ -83,6 +83,26 @@ cp -f "$PATCH_DIR/files/Microsoft.Xna.Framework.GamerServices/Gamer.cs" \
 cp -f "$PATCH_DIR/files/fna/src/Content/ContentReaders/SongReader.cs" \
     "$WPR_DIR/ThirdParty/fna/src/Content/ContentReaders/SongReader.cs"
 
+# OHOS compatibility overlays (silent WMA Song placeholders, case-insensitive
+# TitleContainer paths, Game.RequestExit hook, SDL touch device registration at
+# video init, visibility relaxation / AssemblyRef dedupe / IsolatedStorage
+# shim / Splinter Cell static-singleton fix, WP7 Launching lifecycle event).
+cp -f "$PATCH_DIR/files/wpr/ApplicationPatcher.cs" "$WPR_DIR/Core/WPR/ApplicationPatcher.cs"
+cp -f "$PATCH_DIR/files/wpr/PhoneApplicationService.cs" \
+    "$WPR_DIR/Core/Microsoft.Phone/Shell/PhoneApplicationService.cs"
+cp -f "$PATCH_DIR/files/wpr/IsolatedStorageCompat.cs" \
+    "$WPR_DIR/Core/WPR.WindowsCompability/IsolatedStorageCompat.cs"
+cp -f "$PATCH_DIR/files/wpr/IsolatedStorageSettings.cs" \
+    "$WPR_DIR/Core/WPR.WindowsCompability/IsolatedStorageSettings.cs"
+cp -f "$PATCH_DIR/files/fna/src/TitleContainer.cs" "$WPR_DIR/ThirdParty/fna/src/TitleContainer.cs"
+cp -f "$PATCH_DIR/files/fna/src/Game.cs" "$WPR_DIR/ThirdParty/fna/src/Game.cs"
+cp -f "$PATCH_DIR/files/fna/src/Media/Song.cs" "$WPR_DIR/ThirdParty/fna/src/Media/Song.cs"
+cp -f "$PATCH_DIR/files/fna/src/Media/MediaPlayer.cs" "$WPR_DIR/ThirdParty/fna/src/Media/MediaPlayer.cs"
+cp -f "$PATCH_DIR/files/fna/src/FNAPlatform/SDL2_FNAPlatform.cs" \
+    "$WPR_DIR/ThirdParty/fna/src/FNAPlatform/SDL2_FNAPlatform.cs"
+cp -f "$PATCH_DIR/files/fna/lib/SDL2-CS/src/SDL2.cs" \
+    "$WPR_DIR/ThirdParty/fna/lib/SDL2-CS/src/SDL2.cs"
+
 
 export DOTNET_CLI_TELEMETRY_OPTOUT=1
 export DOTNET_NOLOGO=1

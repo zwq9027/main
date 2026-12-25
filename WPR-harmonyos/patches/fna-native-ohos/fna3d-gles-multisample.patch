@@ -1,0 +1,14 @@
+--- a/src/FNA3D_Driver_OpenGL.c
++++ b/src/FNA3D_Driver_OpenGL.c
+@@ -2235,7 +2235,11 @@ static void OPENGL_ApplyRasterizerState(
+ 	 * -flibit
+ 	 */
+-	if (rasterizerState->multiSampleAntiAlias != renderer->multiSampleEnable)
++	/* HarmonyOS: GL_MULTISAMPLE is a desktop-GL capability token and is not
++	 * accepted by GLES glEnable/glDisable (GL_INVALID_ENUM from the GLES
++	 * debug layer). On ES3 MSAA is controlled by the EGL config only.
++	 */
++	if (!renderer->useES3 && rasterizerState->multiSampleAntiAlias != renderer->multiSampleEnable)
+ 	{
+ 		renderer->multiSampleEnable = rasterizerState->multiSampleAntiAlias;
+ 		ToggleGLState(renderer, GL_MULTISAMPLE, renderer->multiSampleEnable);

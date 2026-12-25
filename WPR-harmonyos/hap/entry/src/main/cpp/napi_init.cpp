@@ -78,6 +78,7 @@ typedef int (*SDLTouchAddFn)(long long, int, const char*);
 typedef int (*SDLSendTouchFn)(long long, long long, void*, int, float, float, float);
 typedef int (*SDLSendTouchMotionFn)(long long, long long, void*, float, float, float);
 typedef unsigned int (*SDLWasInitFn)(unsigned int);
+typedef int (*SDLGetNumTouchDevicesFn)();
 }
 
 std::string gStatus = "not probed";
@@ -119,6 +120,7 @@ static SDLTouchAddFn g_sdl_add_touch = nullptr;
 static SDLSendTouchFn g_sdl_send_touch = nullptr;
 static SDLSendTouchMotionFn g_sdl_send_touch_motion = nullptr;
 static SDLWasInitFn g_sdl_was_init = nullptr;
+static SDLGetNumTouchDevicesFn g_sdl_get_num_touch_devices = nullptr;
 static bool g_sdl_touch_added = false;
 
 // Diagnostic build: capture stdout/stderr (Mono/FNA errors) and fatal native
@@ -724,6 +726,7 @@ static void clearWprRunning() {
 }
 
 static void configureWprSdl(const std::string& surfaceId, int width, int height) {
+    appendNativeLog("WPR surface param=" + surfaceId + " " + std::to_string(width) + "x" + std::to_string(height));
     setenv("FNA_PROBE_WIDTH", std::to_string(width).c_str(), 1);
     setenv("FNA_PROBE_HEIGHT", std::to_string(height).c_str(), 1);
     setenv("SDL_VIDEODRIVER", "nativewindow", 1);
@@ -734,6 +737,8 @@ static void configureWprSdl(const std::string& surfaceId, int width, int height)
     setenv("FNA3D_OPENGL_FORCE_ES3", "1", 1);
     setenv("SDL_OPENGL_ES_DRIVER", "1", 1);
 
+    const char* envSurface = getenv("SDL_NATIVEWINDOW_SURFACE_ID");
+    appendNativeLog(std::string("WPR surface env=") + (envSurface ? envSurface : "(null)"));
     void* sdl = dlopen("libSDL2.so", RTLD_NOW | RTLD_LOCAL);
     if (!sdl) {
         appendNativeLog(std::string("WPR dlopen libSDL2.so failed: ") + dlerror());
@@ -752,6 +757,13 @@ static void configureWprSdl(const std::string& surfaceId, int width, int height)
         g_sdl_set_hint("SDL_TOUCH_MOUSE_EVENTS", "0");
         appendNativeLog("WPR SDL_SetHint applied");
     }
+    const char* (*sdlGetHint)(const char*) = reinterpret_cast<const char* (*)(const char*)>(dlsym(sdl, "SDL_GetHint"));
+    if (sdlGetHint) {
+        const char* hintSurface = sdlGetHint("SDL_NATIVEWINDOW_SURFACE_ID");
+        appendNativeLog(std::string("WPR surface hint=") + (hintSurface ? hintSurface : "(null)"));
+    } else {
+        appendNativeLog("WPR SDL_GetHint missing");
+    }
     g_sdl_init = reinterpret_cast<SDLInitFn>(dlsym(sdl, "SDL_Init"));
     if (g_sdl_init) {
         int initResult = g_sdl_init(0x00000001u);
@@ -761,6 +773,7 @@ static void configureWprSdl(const std::string& surfaceId, int width, int height)
     g_sdl_send_touch = reinterpret_cast<SDLSendTouchFn>(dlsym(sdl, "SDL_SendTouch"));
     g_sdl_send_touch_motion = reinterpret_cast<SDLSendTouchMotionFn>(dlsym(sdl, "SDL_SendTouchMotion"));
     g_sdl_was_init = reinterpret_cast<SDLWasInitFn>(dlsym(sdl, "SDL_WasInit"));
+    g_sdl_get_num_touch_devices = reinterpret_cast<SDLGetNumTouchDevicesFn>(dlsym(sdl, "SDL_GetNumTouchDevices"));
     appendNativeLog("WPR SDL touch symbols: add=" + std::string(g_sdl_add_touch ? "1" : "0") +
                     " send=" + std::string(g_sdl_send_touch ? "1" : "0") +
                     " motion=" + std::string(g_sdl_send_touch_motion ? "1" : "0") +
@@ -793,15 +806,23 @@ napi_value SendTouch(napi_env env, napi_callback_info info) {
         return toNapiString(env, "touch unavailable");
     }
     if (!g_sdl_touch_added) {
-        if ((g_sdl_was_init(0x00000020u) & 0x00000020u) == 0) {
-            appendNativeLog("touch waiting for SDL video");
-            return toNapiString(env, "touch waiting for SDL video");
-        }
-        if (g_sdl_add_touch(1, 0, "ohos") < 0) {
-            return toNapiString(env, "SDL_AddTouch failed");
+        // FNA registers the SDL touch device during SDL video init so games
+        // that check TouchPanel.GetCapabilities().IsConnected see it. Only add
+        // it here as a fallback when no device exists yet.
+        int existingDevices = g_sdl_get_num_touch_devices ? g_sdl_get_num_touch_devices() : 0;
+        if (existingDevices <= 0) {
+            if ((g_sdl_was_init(0x00000020u) & 0x00000020u) == 0) {
+                appendNativeLog("touch waiting for SDL video");
+                return toNapiString(env, "touch waiting for SDL video");
+            }
+            if (g_sdl_add_touch(1, 0, "ohos") < 0) {
+                return toNapiString(env, "SDL_AddTouch failed");
+            }
+            appendNativeLog("touch device registered");
+        } else {
+            appendNativeLog("touch device already registered");
         }
         g_sdl_touch_added = true;
-        appendNativeLog("touch device registered");
     }
     if (x < 0.0) x = 0.0;
     if (x > 1.0) x = 1.0;
@@ -1169,6 +1190,122 @@ napi_value RunWprSelfTest(napi_env env, napi_callback_info info) {
     return toNapiString(env, "WPR file self-test result=" + std::to_string(code));
 }
 
+// Stop the running WPR game and return to the launcher UI. Invokes
+// WPR.WprHarmonyHost.RequestExitGame -> FNA Game.RequestExit().
+napi_value RequestWprExit(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value argv[1];
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    if (argc < 1) {
+        return toNapiString(env, "usage: requestWprExit(assemblyPath)");
+    }
+    char path[1024] = {0};
+    size_t len = 0;
+    if (napi_get_value_string_utf8(env, argv[0], path, sizeof(path), &len) != napi_ok ||
+        path[0] == '\0') {
+        return toNapiString(env, "requestWprExit invalid arguments");
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_wprStateMutex);
+        if (!g_wprRunning) {
+            return toNapiString(env, "no game running");
+        }
+    }
+    std::string error;
+    if (!ensureMonoInitialized(path, error)) {
+        return toNapiString(env, "requestWprExit init failed: " + error);
+    }
+    void* assembly = g_assembly_open(path, nullptr);
+    if (!assembly) {
+        return toNapiString(env, "requestWprExit assembly open failed");
+    }
+    void* image = g_get_image(assembly);
+    void* klass = g_class_from_name(image, "WPR", "WprHarmonyHost");
+    void* method = klass ? g_get_method(klass, "RequestExitGame", 0) : nullptr;
+    if (!method) {
+        return toNapiString(env, "requestWprExit method not found");
+    }
+    void* exc = nullptr;
+    g_runtime_invoke(method, nullptr, nullptr, &exc);
+    if (exc) {
+        return toNapiString(env, "requestWprExit exception: " + managedExceptionText(exc));
+    }
+    appendNativeLog("WPR exit requested from UI");
+    return toNapiString(env, "exit requested");
+}
+
+// Delete an installed game by product id (product folder under AppData).
+napi_value DeleteGame(napi_env env, napi_callback_info info) {
+    size_t argc = 3;
+    napi_value argv[3];
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    if (argc < 3) {
+        return toNapiString(env, "usage: deleteGame(assemblyPath, dataDir, productId)");
+    }
+    char path[1024] = {0};
+    char dataDir[1024] = {0};
+    char productId[256] = {0};
+    size_t len = 0;
+    if (napi_get_value_string_utf8(env, argv[0], path, sizeof(path), &len) != napi_ok ||
+        napi_get_value_string_utf8(env, argv[1], dataDir, sizeof(dataDir), &len) != napi_ok ||
+        napi_get_value_string_utf8(env, argv[2], productId, sizeof(productId), &len) != napi_ok) {
+        return toNapiString(env, "deleteGame argument error");
+    }
+    if (path[0] == '\0' || dataDir[0] == '\0' || productId[0] == '\0') {
+        return toNapiString(env, "deleteGame invalid arguments");
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_wprStateMutex);
+        if (g_wprRunning) {
+            return toNapiString(env, "busy");
+        }
+    }
+    g_logPath = std::string(dataDir) + "/wpr_native.log";
+    g_managedLogPath = std::string(dataDir) + "/wpr_host.log";
+    setenv("WPR_DATA_DIR", dataDir, 1);
+    setenv("WPR_LOG_FILE", (std::string(dataDir) + "/wpr_host.log").c_str(), 1);
+    setenv("WPR_DELETE_PRODUCT_ID", productId, 1);
+    std::string error;
+    if (!ensureMonoInitialized(path, error)) {
+        appendNativeLog("DELETE init failed: " + error);
+        return toNapiString(env, "delete init failed: " + error);
+    }
+    void* assembly = g_assembly_open(path, nullptr);
+    if (!assembly) {
+        appendNativeLog("DELETE mono_assembly_open failed");
+        return toNapiString(env, "delete assembly open failed");
+    }
+    void* image = g_get_image(assembly);
+    void* klass = g_class_from_name(image, "WPR", "WprHarmonyHost");
+    void* method = klass ? g_get_method(klass, "DeleteGameFromEnv", 0) : nullptr;
+    if (!method) {
+        appendNativeLog("DELETE DeleteGameFromEnv method not found");
+        return toNapiString(env, "delete method not found");
+    }
+    void* exc = nullptr;
+    void* result = g_runtime_invoke(method, nullptr, nullptr, &exc);
+    if (exc) {
+        appendNativeLog("DELETE exception: " + managedExceptionText(exc));
+        return toNapiString(env, "delete exception");
+    }
+    if (!result) {
+        return toNapiString(env, "delete returned null");
+    }
+    if (g_object_to_string && g_string_to_utf8) {
+        void* conversionExc = nullptr;
+        void* str = g_object_to_string(result, &conversionExc);
+        if (str) {
+            char* utf8 = g_string_to_utf8(str);
+            if (utf8) {
+                std::string value(utf8);
+                appendNativeLog("DELETE result=" + value);
+                return toNapiString(env, value);
+            }
+        }
+    }
+    return toNapiString(env, "delete result unreadable");
+}
+
 napi_value Init(napi_env env, napi_value exports) {
     installCrashHandlers();
     napi_property_descriptor desc[] = {
@@ -1183,6 +1320,8 @@ napi_value Init(napi_env env, napi_value exports) {
         {"listGames", nullptr, ListGames, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"getWprStatus", nullptr, GetWprStatus, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"runWprSelfTest", nullptr, RunWprSelfTest, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"requestWprExit", nullptr, RequestWprExit, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"deleteGame", nullptr, DeleteGame, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"sendTouch", nullptr, SendTouch, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);

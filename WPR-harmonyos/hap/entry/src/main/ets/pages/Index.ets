@@ -6,9 +6,9 @@ import image from '@ohos.multimedia.image';
 import pasteboard from '@ohos.pasteboard';
 import window from '@ohos.window';
 
-const APP_VERSION = '1.2.2';
+const APP_VERSION = '1.2.20';
 const FNA_RUNTIME_ZIP = 'fna_runtime.zip';
-const FNA_RUNTIME_REV = '1.2.2';
+const FNA_RUNTIME_REV = '1.2.20';
 const FNA_DIR_NAME = 'fna';
 
 interface GameInfo {
@@ -65,6 +65,38 @@ function readLogHead(name: string, maxChars: number): string {
   } catch (e) {
     return '(missing)';
   }
+}
+
+function classifyUnsupportedReason(logText: string): string {
+  if (logText.indexOf('unsupported RuntimeType') >= 0) {
+    return '该 XAP 不是 XNA 游戏（可能是 Silverlight 应用），当前运行环境暂不支持。';
+  }
+  if (logText.indexOf('no public XNA Game subclass') >= 0) {
+    return '该 XAP 中未找到可用的 XNA 游戏入口，当前运行环境暂不支持。';
+  }
+  if (logText.indexOf('BadImageFormatException') >= 0 ||
+      logText.indexOf('DllNotFoundException') >= 0 ||
+      logText.indexOf('EntryPointNotFoundException') >= 0 ||
+      logText.indexOf('mixed-mode') >= 0 ||
+      logText.indexOf('has native code') >= 0) {
+    return '该游戏包含当前平台无法加载的原生组件或混合模式程序集，暂不支持运行。';
+  }
+  if (logText.indexOf('TypeLoadException') >= 0 ||
+      logText.indexOf('MissingMethodException') >= 0 ||
+      logText.indexOf('MissingFieldException') >= 0 ||
+      logText.indexOf('MissingTypeException') >= 0) {
+    return '该游戏依赖当前运行环境未提供的 XNA 或系统组件，暂不支持运行。';
+  }
+  if (logText.indexOf('NotImplementedException') >= 0) {
+    return '该游戏用到了当前运行环境尚未实现的功能，暂不支持运行。';
+  }
+  if ((logText.indexOf('AppManifest') >= 0 ||
+       logText.indexOf('WMAppManifest') >= 0 ||
+       logText.indexOf('entry assembly') >= 0) &&
+      (logText.indexOf('INSTALL FAILED') >= 0 || logText.indexOf('INSTALL EXCEPTION') >= 0)) {
+    return '该 XAP 的清单或入口程序集格式不受支持，暂无法运行。';
+  }
+  return '';
 }
 
 function truncateLog(name: string): void {
@@ -228,18 +260,30 @@ class FnaSurfaceController extends XComponentController {
   public surfaceId: string = '';
   public surfaceWidth: number = 0;
   public surfaceHeight: number = 0;
+  public generation: number = 0;
 
   onSurfaceCreated(surfaceId: string): void {
     this.surfaceId = surfaceId;
+    this.generation++;
+    appendStageLog(`surface created id=${surfaceId} gen=${this.generation}`);
   }
 
   onSurfaceChanged(surfaceId: string, rect: SurfaceRect): void {
+    const changed: boolean = surfaceId !== this.surfaceId ||
+      rect.surfaceWidth !== this.surfaceWidth ||
+      rect.surfaceHeight !== this.surfaceHeight;
     this.surfaceId = surfaceId;
     this.surfaceWidth = rect.surfaceWidth;
     this.surfaceHeight = rect.surfaceHeight;
+    if (changed) {
+      this.generation++;
+      appendStageLog(`surface changed id=${surfaceId} ${rect.surfaceWidth}x${rect.surfaceHeight} gen=${this.generation}`);
+    }
   }
 
   onSurfaceDestroyed(surfaceId: string): void {
+    this.generation++;
+    appendStageLog(`surface destroyed id=${surfaceId} gen=${this.generation}`);
     if (this.surfaceId === surfaceId) {
       this.surfaceId = '';
       this.surfaceWidth = 0;
@@ -251,6 +295,7 @@ class FnaSurfaceController extends XComponentController {
     this.surfaceId = '';
     this.surfaceWidth = 0;
     this.surfaceHeight = 0;
+    this.generation++;
   }
 }
 
@@ -310,8 +355,17 @@ struct Index {
   @State hasFailure: boolean = false;
   @State loadingGame: boolean = false;
   @State gameViewMounted: boolean = false;
+  @State dialogTitle: string = '';
+  @State dialogMessage: string = '';
+  @State dialogConfirmText: string = '知道了';
+  @State dialogCancelText: string = '';
 
   private gameSessionActive: boolean = false;
+  private dialogAction: (() => void) | null = null;
+  private launchInProgress: boolean = false;
+  private orientationTask: Promise<void> | null = null;
+  private currentGame: GameInfo | null = null;
+  private retryCount: number = 0;
 
   private controller: FnaSurfaceController = new FnaSurfaceController();
   private timerId: number = -1;
@@ -336,7 +390,7 @@ struct Index {
 
   private async initialize(): Promise<void> {
     this.loadingGames = true;
-    this.setPlayOrientation(false);
+    this.orientationTask = this.setPlayOrientation(false);
     clearLogsForRuntimeUpgrade();
     try {
       await stageFnaRuntime();
@@ -406,6 +460,11 @@ struct Index {
         status.startsWith('运行异常'))) {
       this.loadingGame = false;
     }
+    const failedResult: boolean = status.startsWith('运行结束，结果=') &&
+      !status.startsWith('运行结束，结果=0');
+    if ((status.startsWith('运行异常') || failedResult) && this.tryScheduleGraphicsRetry()) {
+      return;
+    }
     if (status.startsWith('运行结束') ||
         status.startsWith('初始化失败') ||
         status.startsWith('运行库加载失败') ||
@@ -414,6 +473,32 @@ struct Index {
         status.startsWith('运行异常')) {
       this.finishGame(status);
     }
+  }
+
+  private tryScheduleGraphicsRetry(): boolean {
+    if (this.retryCount >= 2 || this.currentGame === null) {
+      return false;
+    }
+    let hostLog: string = '';
+    try {
+      hostLog = readLogTail('wpr_host.log', 40000);
+    } catch (e) {
+      hostLog = '';
+    }
+    const transient: boolean = hostLog.indexOf('NativeWindow surface') >= 0 ||
+      hostLog.indexOf('EGL_BAD_ALLOC') >= 0 ||
+      hostLog.indexOf('NoSuitableGraphicsDeviceException') >= 0;
+    if (!transient) {
+      return false;
+    }
+    const game: GameInfo = this.currentGame;
+    this.retryCount++;
+    appendStageLog(`graphics surface failure, retrying launch ${this.retryCount}/2`);
+    this.finishGame('运行异常');
+    setTimeout(() => {
+      this.runGame(game, true);
+    }, 500);
+    return true;
   }
 
   private async setPlayOrientation(landscape: boolean): Promise<void> {
@@ -441,30 +526,141 @@ struct Index {
     }
   }
 
+  private exitGameToLibrary(): void {
+    let requested: boolean = false;
+    try {
+      const ctx = getContext();
+      const runtimeDll: string = `${ctx.filesDir}/${FNA_DIR_NAME}/WPR.dll`;
+      const res: string = wprinterp.requestWprExit(runtimeDll);
+      appendStageLog(`requestWprExit returned: ${res}`);
+      requested = res.indexOf('exit requested') >= 0;
+    } catch (e) {
+      appendStageLog(`requestWprExit failed: ${JSON.stringify(e)}`);
+    }
+    if (!requested) {
+      // Nothing is running (launch already failed/finished): go back now.
+      this.finishGame('运行结束，结果=0');
+    }
+  }
+
+  private unsupportedLogText(): string {
+    let text: string = '';
+    try {
+      text = readLogTail('wpr_host.log', 24000);
+    } catch (e) {
+      text = '';
+    }
+    try {
+      text += '\n' + readLogTail('wpr_stdio.log', 24000);
+    } catch (e) {
+      // Diagnostics only.
+    }
+    return text;
+  }
+
+  private notifyUnsupportedDialog(title: string): boolean {
+    const reason: string = classifyUnsupportedReason(this.unsupportedLogText());
+    if (reason.length === 0) {
+      return false;
+    }
+    this.dialogTitle = title;
+    this.dialogMessage = reason;
+    this.dialogConfirmText = '知道了';
+    this.dialogCancelText = '';
+    this.dialogAction = null;
+    this.statusMessage = reason;
+    return true;
+  }
+
+  private showConfirmDialog(title: string, message: string, confirmText: string,
+      cancelText: string, onConfirm: () => void): void {
+    this.dialogTitle = title;
+    this.dialogMessage = message;
+    this.dialogConfirmText = confirmText;
+    this.dialogCancelText = cancelText;
+    this.dialogAction = onConfirm;
+  }
+
+  private closeDialog(): void {
+    this.dialogTitle = '';
+    this.dialogMessage = '';
+    this.dialogConfirmText = '知道了';
+    this.dialogCancelText = '';
+    this.dialogAction = null;
+  }
+
+  private confirmDialog(): void {
+    const action = this.dialogAction;
+    this.closeDialog();
+    if (action !== null) {
+      action();
+    }
+  }
+
+  private deleteGame(game: GameInfo): void {
+    const name: string = game.Name;
+    this.showConfirmDialog(
+      '删除游戏',
+      `确定删除《${name}》吗？已安装的游戏文件和该游戏的存档数据会一并删除。`,
+      '删除',
+      '取消',
+      () => {
+        this.performDeleteGame(game);
+      }
+    );
+  }
+
+  private async performDeleteGame(game: GameInfo): Promise<void> {
+    try {
+      const ctx = getContext();
+      const runtimeDll: string = `${ctx.filesDir}/${FNA_DIR_NAME}/WPR.dll`;
+      const res: string = wprinterp.deleteGame(runtimeDll, ctx.filesDir, game.ProductId);
+      appendStageLog(`deleteGame(${game.ProductId}) returned: ${res}`);
+      if (res === 'deleted') {
+        this.statusMessage = `已删除《${game.Name}》`;
+      } else {
+        this.statusMessage = `删除失败：${res}`;
+      }
+    } catch (e) {
+      appendStageLog(`deleteGame failed: ${JSON.stringify(e)}`);
+      this.statusMessage = '删除失败';
+    }
+    await this.refreshGames();
+  }
+
   private finishGame(status: string): void {
     this.gameSessionActive = false;
     this.gameViewMounted = false;
     this.page = 'library';
     this.loadingGame = false;
     this.touchEventLogged = false;
-    this.setPlayOrientation(false);
+    this.orientationTask = this.setPlayOrientation(false);
     if (status.startsWith('运行结束，结果=')) {
       const code: number = Number(status.substring('运行结束，结果='.length));
       if (code !== 0) {
         this.hasFailure = true;
-        this.statusMessage = `游戏异常退出（result=${code}）`;
+        if (!this.notifyUnsupportedDialog('暂不支持该游戏')) {
+          this.statusMessage = `游戏异常退出（result=${code}）`;
+        }
       }
     } else {
       this.hasFailure = true;
-      this.statusMessage = `启动失败：${status}`;
+      if (!this.notifyUnsupportedDialog('暂不支持该游戏')) {
+        this.statusMessage = `启动失败：${status}`;
+      }
     }
     this.refreshGames();
   }
 
-  private async runGame(game: GameInfo): Promise<void> {
-    if (this.importing || this.page === 'game') {
+  private async runGame(game: GameInfo, isRetry: boolean = false): Promise<void> {
+    if (this.importing || this.page === 'game' || this.launchInProgress) {
       return;
     }
+    if (!isRetry) {
+      this.retryCount = 0;
+    }
+    this.currentGame = game;
+    this.launchInProgress = true;
     try {
       await stageFnaRuntime();
       const ctx = getContext();
@@ -482,24 +678,38 @@ struct Index {
       // XNA games default to landscape (WPR's Android GameActivity does the
       // same). The library itself stays portrait. Change orientation before
       // mounting the XComponent so FNA receives a landscape surface.
+      // Wait for any pending portrait reset (finishGame/initialize) first so
+      // two orientation requests cannot race and recreate the surface.
+      if (this.orientationTask !== null) {
+        try {
+          await this.orientationTask;
+        } catch (e) {
+          // Ignore; the landscape request below is authoritative.
+        }
+        this.orientationTask = null;
+      }
       await this.setPlayOrientation(true);
       await this.waitForPlayOrientation(true);
       this.gameViewMounted = true;
 
       // The XComponent is only mounted on the game page. Wait for its native
       // surface before starting WPR/SDL; otherwise the game would be handed a
-      // stale or empty surface id.
-      const ready: boolean = await this.waitForSurface();
+      // stale or empty surface id. Require the surface id and size to stay
+      // unchanged across a short settle window: a rotation or page transition
+      // can deliver a surface that is destroyed right afterwards, which makes
+      // eglCreateWindowSurface fail with EGL_BAD_ALLOC.
+      const ready: boolean = await this.waitForStableSurface();
       if (!ready) {
         this.gameSessionActive = false;
         this.gameViewMounted = false;
         this.page = 'library';
         this.loadingGame = false;
         this.statusMessage = '游戏画面初始化失败，请重试';
-        this.setPlayOrientation(false);
+        this.orientationTask = this.setPlayOrientation(false);
         return;
       }
 
+      appendStageLog(`launch surface id=${this.controller.surfaceId} ${this.controller.surfaceWidth}x${this.controller.surfaceHeight} gen=${this.controller.generation} retry=${isRetry}`);
       const result: string = wprinterp.runWpr(
         runtimeDll,
         this.controller.surfaceId,
@@ -515,7 +725,7 @@ struct Index {
         this.page = 'library';
         this.loadingGame = false;
         this.statusMessage = `无法启动：${result}`;
-        this.setPlayOrientation(false);
+        this.orientationTask = this.setPlayOrientation(false);
         return;
       }
       this.gameSessionActive = true;
@@ -525,7 +735,9 @@ struct Index {
       this.page = 'library';
       this.loadingGame = false;
       this.statusMessage = `启动失败：${JSON.stringify(err)}`;
-      this.setPlayOrientation(false);
+      this.orientationTask = this.setPlayOrientation(false);
+    } finally {
+      this.launchInProgress = false;
     }
   }
 
@@ -537,6 +749,29 @@ struct Index {
       await sleep(50);
     }
     return this.surfaceReady();
+  }
+
+  private async waitForStableSurface(): Promise<boolean> {
+    if (!(await this.waitForSurface())) {
+      return false;
+    }
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const gen: number = this.controller.generation;
+      const sid: string = this.controller.surfaceId;
+      const w: number = this.controller.surfaceWidth;
+      const h: number = this.controller.surfaceHeight;
+      await sleep(400);
+      if (this.surfaceReady() &&
+          this.controller.generation === gen &&
+          this.controller.surfaceId === sid &&
+          this.controller.surfaceWidth === w &&
+          this.controller.surfaceHeight === h) {
+        appendStageLog(`surface stable id=${sid} ${w}x${h} gen=${gen}`);
+        return true;
+      }
+      appendStageLog(`surface settling gen=${gen} -> ${this.controller.generation}`);
+    }
+    return false;
   }
 
   private async waitForInstall(): Promise<string> {
@@ -590,10 +825,14 @@ struct Index {
         await this.refreshGames();
       } else if (finalStatus.startsWith('导入完成，结果=')) {
         this.hasFailure = true;
-        this.statusMessage = `导入失败（${finalStatus}）`;
+        if (!this.notifyUnsupportedDialog('暂不支持该 XAP')) {
+          this.statusMessage = `导入失败（${finalStatus}）`;
+        }
       } else {
         this.hasFailure = true;
-        this.statusMessage = `导入失败：${finalStatus}`;
+        if (!this.notifyUnsupportedDialog('暂不支持该 XAP')) {
+          this.statusMessage = `导入失败：${finalStatus}`;
+        }
       }
     } catch (err) {
       this.importing = false;
@@ -718,6 +957,27 @@ struct Index {
             appendStageLog(`stack area ${w}x${h}`);
           }
         })
+      }
+
+      if (this.page === 'game') {
+        Row() {
+          Button('退出')
+            .fontSize(12)
+            .height(30)
+            .padding({ left: 12, right: 12 })
+            .backgroundColor('#66000000')
+            .fontColor('#E6FFFFFF')
+            .borderRadius(15)
+            .onClick(() => {
+              this.exitGameToLibrary();
+            })
+        }
+        .width('100%')
+        .height(44)
+        .justifyContent(FlexAlign.End)
+        .alignItems(VerticalAlign.Top)
+        .padding({ top: 8, right: 14 })
+        .hitTestBehavior(HitTestMode.Transparent)
       }
 
       if (this.page === 'library') {
@@ -899,6 +1159,17 @@ struct Index {
                       .borderRadius(19)
                       .onClick(() => {
                         this.runGame(game);
+                      })
+                    Button('删除')
+                      .fontSize(12)
+                      .height(30)
+                      .padding({ left: 10, right: 10 })
+                      .backgroundColor('#3A2228')
+                      .fontColor('#FF9AA2')
+                      .borderRadius(15)
+                      .margin({ left: 6 })
+                      .onClick(() => {
+                        this.deleteGame(game);
                       })
                   }
                   .width('100%')
@@ -1130,9 +1401,63 @@ struct Index {
         .justifyContent(FlexAlign.Center)
         .hitTestBehavior(HitTestMode.Block)
       }
+      if (this.dialogMessage.length > 0) {
+        Column() {
+          Column({ space: 14 }) {
+            Text(this.dialogTitle)
+              .fontSize(17)
+              .fontWeight(FontWeight.Bold)
+              .fontColor('#FFFFFF')
+              .width('100%')
+            Text(this.dialogMessage)
+              .fontSize(13)
+              .fontColor('#C9CCD6')
+              .lineHeight(20)
+              .width('100%')
+            Row({ space: 10 }) {
+              if (this.dialogCancelText.length > 0) {
+                Button(this.dialogCancelText)
+                  .fontSize(14)
+                  .height(38)
+                  .layoutWeight(1)
+                  .backgroundColor('#2A2D37')
+                  .fontColor('#D7D9E2')
+                  .borderRadius(19)
+                  .onClick(() => {
+                    this.closeDialog();
+                  })
+              }
+              Button(this.dialogConfirmText.length > 0 ? this.dialogConfirmText : '知道了')
+                .fontSize(14)
+                .height(38)
+                .layoutWeight(1)
+                .backgroundColor('#7B2CBF')
+                .fontColor('#FFFFFF')
+                .borderRadius(19)
+                .onClick(() => {
+                  this.confirmDialog();
+                })
+            }
+            .width('100%')
+          }
+          .padding(20)
+          .width('82%')
+          .backgroundColor('#1A1C24')
+          .borderRadius(16)
+        }
+        .width('100%')
+        .height('100%')
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
+        .backgroundColor('#99000000')
+        .onClick(() => {
+          // Swallow taps on the dimmed background; child buttons still receive clicks.
+        })
+      }
     }
     .width('100%')
     .height('100%')
+    .alignContent(Alignment.TopStart)
     .backgroundColor('#0E0F14')
   }
 }

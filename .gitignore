@@ -1,2 +1,11 @@
 WPR/
 __pycache__/
+uploads/
+WPR-harmonyos/dist/XAPRunner-*
+WPR-harmonyos/dist/WPRInterp-1.1.3-unsigned.hap
+WPR-harmonyos/dist/WPRInterp-1.2.0-unsigned.hap
+WPR-harmonyos/src/FakeXnaGen/
+WPR-harmonyos/src/TestXap/wpstyle/
+WPR-harmonyos/src/WpStyleHelper/
+WPR-harmonyos/src/WpStyleTest/
+WPR-harmonyos/tools/xap_upload_server.py

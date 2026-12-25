@@ -33,6 +33,9 @@ namespace WPR
     // ApplicationLaunch.Start.
     public static class WprHarmonyHost
     {
+        private const string PatchRevFile = ".wpr_patch_rev";
+        private const string PatchRev = "5";
+
         private sealed class XnaCandidate
         {
             public string File = "";
@@ -679,7 +682,8 @@ namespace WPR
 
                 ApplicationPatcher patcher = new ApplicationPatcher();
                 patcher.Patch(productDir, progress => { }, CancellationToken.None);
-                Log("INSTALL patched assemblies");
+                File.WriteAllText(Path.Combine(productDir, PatchRevFile), PatchRev);
+                Log("INSTALL patched assemblies rev=" + PatchRev);
 
                 string entryPath = Path.Combine(productDir, info.Assembly);
                 if (!File.Exists(entryPath))
@@ -721,6 +725,50 @@ namespace WPR
                 Log("INSTALL WARNING: could not save app info: " + ex);
             }
             return true;
+        }
+
+        // Called from the HarmonyOS launcher UI to stop the running game and
+        // return to the game library (FNA Game.RequestExit sets the loop flag).
+        public static string RequestExitGame()
+        {
+            Microsoft.Xna.Framework.Game.RequestExit();
+            return "ok";
+        }
+
+        // Remove an installed game's product folder. The product id arrives via
+        // WPR_DELETE_PRODUCT_ID so the native bridge avoids Mono string marshalling.
+        public static string DeleteGameFromEnv()
+        {
+            string productId = (Environment.GetEnvironmentVariable("WPR_DELETE_PRODUCT_ID") ?? "").Trim();
+            if (productId.Length == 0 || productId.Length > 64)
+            {
+                return "invalid product id";
+            }
+            foreach (char c in productId)
+            {
+                bool ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
+                    (c >= 'A' && c <= 'F') || c == '-';
+                if (!ok)
+                {
+                    return "invalid product id";
+                }
+            }
+            try
+            {
+                InitPaths();
+                string productDir = Path.Combine(_dataDir!, Application.DataStoreFolder, productId);
+                if (Directory.Exists(productDir))
+                {
+                    Directory.Delete(productDir, true);
+                }
+                Log("DELETE product=" + productId + " removed");
+                return "deleted";
+            }
+            catch (Exception ex)
+            {
+                Log("DELETE FAILED product=" + productId + ": " + ex);
+                return "delete failed";
+            }
         }
 
         public static int InstallXapOnly()
@@ -779,6 +827,19 @@ namespace WPR
                 };
 
                 Log("LAUNCH begin product=" + info.ProductId + " assembly=" + info.Assembly + " entry=" + info.EntryPoint);
+
+                // Games installed by older HAP builds were patched with an older
+                // ApplicationPatcher. Re-patch once when the patch revision changes
+                // so existing installations pick up fixes without re-importing.
+                string revPath = Path.Combine(productDir, PatchRevFile);
+                string rev = File.Exists(revPath) ? File.ReadAllText(revPath).Trim() : "";
+                if (rev != PatchRev)
+                {
+                    Log("LAUNCH repatch from rev=" + rev + " to " + PatchRev);
+                    new ApplicationPatcher().Patch(productDir, progress => { }, CancellationToken.None);
+                    File.WriteAllText(revPath, PatchRev);
+                    Log("LAUNCH repatch done");
+                }
 
                 // WPR.UI normally installs these in ServicesSetup.Start(). This HAP
                 // has no Avalonia UI, so provide headless defaults: dialogs return

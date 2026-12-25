@@ -48,15 +48,26 @@ namespace Microsoft.Xna.Framework.Content
 			/* The path string includes the ".wma" extension. Let's see if this
 			 * file exists in a format we actually support...
 			 */
-			path = Normalize(path.Substring(0, path.Length - 4));
-			if (String.IsNullOrEmpty(path))
+			int durationMs = input.ReadInt32();
+			string supported = Normalize(path.Substring(0, path.Length - 4));
+			if (!String.IsNullOrEmpty(supported))
 			{
-				throw new ContentLoadException();
+				return new Song(supported, durationMs);
 			}
 
-			int durationMs = input.ReadInt32();
+			/* OHOS: WMA music cannot be decoded by this port's FAudio (OGG
+			 * only). Return a silent placeholder instead of throwing so games
+			 * that load their music during startup (e.g. ilomilo) do not fail
+			 * their loading thread.
+			 */
+			if (File.Exists(path))
+			{
+				Song silent = new Song(path, durationMs);
+				silent.IsSilent = true;
+				return silent;
+			}
 
-			return new Song(path, durationMs);
+			throw new ContentLoadException();
 		}
 
 		#endregion

@@ -1,0 +1,33 @@
+--- a/src/video/nativewindow/SDL_nativewindowvideo.c
++++ b/src/video/nativewindow/SDL_nativewindowvideo.c
+@@ -50,6 +50,38 @@
++/* HarmonyOS: the launcher keeps SDL video initialized across game launches
++ * in one process, but each launch supplies a new XComponent surface id through
++ * the hints. Re-read them on every window creation instead of using the values
++ * captured when the video device was first created. */
++static SDL_bool NATIVEWINDOW_RefreshHints(SDL_VideoData *video)
++{
++    const char *surface_hint = SDL_GetHint(SDL_HINT_NATIVEWINDOW_SURFACE_ID);
++    const char *width_hint = SDL_GetHint(SDL_HINT_NATIVEWINDOW_WIDTH);
++    const char *height_hint = SDL_GetHint(SDL_HINT_NATIVEWINDOW_HEIGHT);
++    Uint64 surface_id = 0, width = 0, height = 0;
++    if (!NATIVEWINDOW_ParsePositive(surface_hint, &surface_id) ||
++        !NATIVEWINDOW_ParsePositive(width_hint, &width) || width > SDL_MAX_SINT32 ||
++        !NATIVEWINDOW_ParsePositive(height_hint, &height) || height > SDL_MAX_SINT32) {
++        return SDL_FALSE;
++    }
++    video->surface_id = surface_id;
++    video->width = (int)width;
++    video->height = (int)height;
++    return SDL_TRUE;
++}
++
+@@ -153,6 +185,10 @@ int NATIVEWINDOW_CreateWindow(_THIS, SDL_Window *window)
+     int32_t height = 0;
+     int32_t result;
+ 
++    if (!NATIVEWINDOW_RefreshHints(video)) {
++        return -1;
++    }
++
+     data = (SDL_WindowData *)SDL_calloc(1, sizeof(*data));
